@@ -106,7 +106,10 @@ int main(void) {
         tile=[layout layoutAttributesForItemAtIndexPath:b.indexPath];
         assert(tile.frame.origin.x==8);
         a.frame=CGRectMake(0,0,440,160);[layout prepareLayout];
-        assert(!state.plan && state.checking && layout.collectionViewContentSize.height==600);
+        assert(state.plan && layout.collectionViewContentSize.height==439);
+        state.dirty=YES;[layout prepareLayout];
+        assert(!state.plan && layout.collectionViewContentSize.height==600);
+        state.dirty=NO;[layout prepareLayout];assert(state.checking);
         state.measure=nil;[layout prepareLayout];
         assert([layout bottomYForIndexPath:b.indexPath]==-1);
         puts("Home layout dispatch, frame consistency, RTL and rollback checks passed");

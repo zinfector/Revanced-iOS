@@ -22,6 +22,24 @@ static inline int hcMaxColumns(double width,double minimum) {
     if (!isfinite(minimum) || minimum<=0) return 1;
     return hcWidth(width,3)>=minimum ? 3 : hcWidth(width,2)>=minimum ? 2 : 1;
 }
+// Phone portrait uses a compact title and avatar rail. Allow 3 tiles
+// starting at 368pt, including the two margins and two inter-item gaps.
+static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
+typedef struct { HCFrame title,avatar; double font; } HCMeta;
+static inline int hcMetadata(double width,double titleY,double channelX,double channelY,
+                             double lineHeight,int rtl,HCMeta *out) {
+    if (!out || !isfinite(width) || width<112 || !isfinite(titleY) ||
+        !isfinite(channelX) || !isfinite(channelY) || !isfinite(lineHeight) ||
+        lineHeight<=0 || channelX<26 || channelX>=width || channelY-titleY<13) return 0;
+    double logo=width<160 ? 16 : 18;
+    double titleWidth=width-6-38;
+    double titleHeight=channelY-titleY-1;
+    out->title=(HCFrame){rtl ? 38 : 6,titleY,titleWidth,titleHeight};
+    out->avatar=(HCFrame){rtl ? width-channelX+4 : channelX-4-logo,
+        channelY+(fmin(20,lineHeight)-logo)/2,logo,logo};
+    out->font=width<160 ? 12.5 : 14;
+    return 1;
+}
 static inline int hcSnap(int current,int maximum,double scale,int ended) {
     if (!ended || !isfinite(scale) || scale<=0 || current<1 || current>3 ||
         maximum<1 || maximum>3) return current;

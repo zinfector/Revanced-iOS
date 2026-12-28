@@ -20,6 +20,7 @@
 @end
 @implementation RVHomePlan @end
 
+@class RVHomeMotion;
 @interface RVHomeState : NSObject
 @property(nonatomic,weak) UIViewController *owner;
 @property(nonatomic,weak) UICollectionView *list;
@@ -30,6 +31,11 @@
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
 @property(nonatomic) NSUInteger lastVideoCount;
+@property(nonatomic,strong) RVHomeMotion *motion;
+@property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
+@property(nonatomic,copy) NSString *cardStage;
+@property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *styled;
+@property(nonatomic) BOOL styling;
 @property(nonatomic,copy) NSString *projection;
 @property(nonatomic,copy) NSString *stage;
 @end
@@ -52,7 +58,7 @@ static int RVHomeColumns(UICollectionView *list) {
     return measure ? measure.columns : 1;
 }
 static int RVHomeMaxColumns(UICollectionView *list) {
-    return hcMaxColumns(RVHomeWidth(list),180);
+    return hcPhoneColumns(RVHomeWidth(list));
 }
 static BOOL RVHomeSurface(id owner) {
     NSString *surface=RVDAUIOwnerSurface(owner,NO,NULL);
@@ -114,17 +120,26 @@ static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGP
 static void RVHomeVerify(RVHomeState *state);
 #include "RVHomePinch.inc"
 #include "RVHomeLayout.inc"
+#include "RVHomeMotion.inc"
+#include "RVHomeCard.inc"
 // Keep the preference local to this Home collection. A refresh or a
 // pagination batch gets a fresh mapping after Texture commits its changes.
 static void RVHomeRemeasure(RVHomeState *state,RVHomeMeasure *measure) {
     UICollectionView *list=state.list;
-    state.plan=nil;state.measure=measure;
+    RVHomeMeasure *prior=state.measure;
+    if (!measure || !prior || state.dirty || ![prior.roles isEqual:measure.roles] ||
+        fabs(prior.width-measure.width)>.5) state.plan=nil;
+    state.measure=measure;
+    if (!measure) RVHomeClearCards(state);
     if (!list || list.collectionViewLayout!=state.layout) return;
     ((void(*)(id,SEL))objc_msgSend)(list,sel_registerName("relayoutItems"));
-    [state.layout invalidateLayout];[list setNeedsLayout];
+    // Texture's relayoutItems already invalidates the flow layout after
+    // measurement. Avoid the extra early pass with the previous widths.
+    [list setNeedsLayout];
 }
 static void RVHomeRestore(RVHomeState *state,NSString *reason) {
     state.serial++;state.changing=NO;state.stage=reason;
+    RVHomeCancelMotion(state);
     if (state.measure) RVHomeRemeasure(state,nil);
 }
 static void RVHomeSync(RVHomeState *state);
@@ -174,6 +189,7 @@ static void RVHomeSync(RVHomeState *state) {
     if (changed || old.columns!=columns || fabs(old.width-next.width)>.5 || ![old.roles isEqual:next.roles]) {
         state.stage=@"refreshing_grid";RVHomeRemeasure(state,next);
     } else if (!state.plan) [state.layout invalidateLayout];
+    else RVHomeStyleCards(state);
     RVHomeVerify(state);
 }
 static HCFrame RVHomeFrame(CGRect f) {
@@ -215,32 +231,53 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
     s.generation=generation;s.dirty=NO;s.changing=YES;
     s.stage=columns==1 ? @"native_single_column" : @"measuring_tiles";
     NSUInteger serial=++s.serial;
-    RVHomeRemeasure(s,next);
-    [list layoutIfNeeded];
+    RVHomePlan *previousPlan=s.plan;
+    BOOL wasTile=[s.measure.roles[path] integerValue]==HCVideo;
+    RVHomeBeginMotion(s,point);
+    [UIView performWithoutAnimation:^{ RVHomeRemeasure(s,next); }];
     if (next) RVHomeVerify(s);
-    // Correct only while the original owner, entry and presentation remain.
-    // A new touch or scroll immediately takes precedence.
-    __block BOOL interrupted=NO;
-    __block CGFloat previous=old;
-    for (NSNumber *ms in @[@0,@120,@350]) {
+    // Check for readiness several times, but commit exactly one offset.
+    __block BOOL finished=NO;
+    for (NSNumber *ms in @[@16,@38,@72,@130,@220,@360,@510]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ms.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            if (serial!=s.serial || RVHomeGet(list)!=s) return;
-            if (ms.intValue==350) s.changing=NO;
+            if (finished || serial!=s.serial || RVHomeGet(list)!=s) return;
+            BOOL last=ms.intValue==510;
             if (list.tracking || list.dragging || list.decelerating || !list.window ||
-                generation!=RVHomeGeneration(owner) || s.dirty || list.collectionViewLayout!=s.layout ||
-                (ms.intValue && fabs(previous-list.contentOffset.y)>2)) interrupted=YES;
-            if (interrupted || RVHomeUpdating(list) || (next && !s.plan)) return;
+                generation!=RVHomeGeneration(owner) || list.collectionViewLayout!=s.layout) {
+                finished=YES;s.changing=NO;RVHomeCancelMotion(s);return;
+            }
+            if (RVHomeUpdating(list)) {
+                if (last) { finished=YES;s.changing=NO;RVHomeCancelMotion(s); }
+                return;
+            }
+            [UIView performWithoutAnimation:^{ [list layoutIfNeeded]; }];
+            if (next && (!s.plan || ![s.projection isEqual:@"paired"] || s.plan==previousPlan)) {
+                if (!last) return;
+                finished=YES;RVHomeRestore(s,@"transition_width_timeout");return;
+            }
             NSArray *now=RVObject(owner,"sectionControllers");
             if (!entry || ![now isKindOfClass:NSArray.class] || (NSUInteger)path.section>=now.count ||
                 now[path.section]!=section || path.section>=list.numberOfSections ||
                 path.item>=[list numberOfItemsInSection:path.section] ||
-                entry!=RVHomeEntry(section,(NSUInteger)path.item)) return;
+                entry!=RVHomeEntry(section,(NSUInteger)path.item)) {
+                finished=YES;s.changing=NO;RVHomeCancelMotion(s);return;
+            }
             HCFrame after=RVHomeFrame([s.layout layoutAttributesForItemAtIndexPath:path].frame);
-            if (after.h<1) return;
+            if (after.h<1 || (!next && wasTile && after.w<RVHomeWidth(list)-2)) {
+                if (!last) return;
+                finished=YES;s.changing=NO;RVHomeCancelMotion(s);return;
+            }
+            finished=YES;
             UIEdgeInsets insets=list.adjustedContentInset;
             CGFloat y=hcOffset(before,after,old,focus,-insets.top,list.contentSize.height-list.bounds.size.height+insets.bottom);
-            if (fabs(y-list.contentOffset.y)>.5) [list setContentOffset:CGPointMake(list.contentOffset.x,y) animated:NO];
-            previous=list.contentOffset.y;
+            [UIView performWithoutAnimation:^{
+                if (fabs(y-list.contentOffset.y)>.5) [list setContentOffset:CGPointMake(list.contentOffset.x,y) animated:NO];
+                [list layoutIfNeeded];RVHomeStyleCards(s);
+            }];
+            RVHomeFinishMotion(s);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,315*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                if (serial==s.serial) { s.changing=NO;RVHomeStyleCards(s); }
+            });
         });
     }
 }
@@ -318,4 +355,5 @@ static void RVInstallHomeColumns(void) {
         };
     });
     RVHomeHooksReady=ready;
+    if (ready) RVHomeInstallCardLayout();
 }

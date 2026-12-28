@@ -12,6 +12,16 @@ int main(void) {
     CHECK(hcMaxColumns(383.99,180)==1 && hcMaxColumns(384,180)==2);
     CHECK(hcMaxColumns(440,180)==2 && hcMaxColumns(572,180)==3);
     CHECK(hcMaxColumns(NAN,180)==1 && hcMaxColumns(440,0)==1);
+    CHECK(hcPhoneColumns(440)==3 && hcPhoneColumns(390)==3 && hcPhoneColumns(367)==2);
+    CHECK(hcWidth(440,3)==136 && hcPhoneColumns(368)==3 && hcPhoneColumns(230)==1);
+    HCMeta row;
+    CHECK(hcMetadata(208,130,56,175,16,0,&row));
+    CHECK(row.title.x==6 && row.title.w==164 && row.avatar.x+row.avatar.w+4==56);
+    CHECK(row.avatar.y+row.avatar.h/2==183);
+    CHECK(hcMetadata(136,89,56,133,16,1,&row));
+    CHECK(row.title.x==38 && row.title.w==92 && row.avatar.x==84);
+    CHECK(!hcMetadata(136,89,56,90,16,0,&row));
+    CHECK(!hcMetadata(136,NAN,56,133,16,0,&row));
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
     CHECK(hcWidth(440,4)==0 && hcWidth(24,2)==0 && hcWidth(INFINITY,2)==0);
     CHECK(hcSnap(1,2,.82,1)==2 && hcSnap(1,2,.83,1)==1);

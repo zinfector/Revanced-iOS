@@ -139,10 +139,16 @@ static BOOL RVHomeInstallLayout(void) {
         return ^(id layout) {
             RVHomeState *s=RVHomeLayoutState(layout);
             if (!s) { ((void(*)(id,SEL))original)(layout,sel);return; }
-            s.busy=YES;s.plan=nil;
+            // UIKit may ask for another pass while Texture still reports
+            // old widths. Publish a whole pass, never a temporary nil plan
+            // for a previously committed, unchanged item map.
+            s.busy=YES;
             @try {
                 ((void(*)(id,SEL))original)(layout,sel);
-                @try { s.plan=RVHomeBuildPlan(s,layout); }
+                @try {
+                    RVHomePlan *next=RVHomeBuildPlan(s,layout);
+                    if (next || s.dirty || ![s.projection isEqual:@"waiting_for_tile_width"]) s.plan=next;
+                }
                 @catch (NSException *ex) { s.stage=@"projection_unavailable"; }
             } @finally { s.busy=NO; }
             if (!s.plan.pairs && !s.checking && !s.dirty) RVHomeVerify(s);
