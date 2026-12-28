@@ -242,10 +242,14 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
     if (![request isKindOfClass:NSDictionary.class]) return RVUSBError(@"invalid_request_schema");
     BOOL debug=[request[@"schema"] isEqual:@2] && [request[@"operation"] isKindOfClass:NSString.class] && [request[@"operation"] hasPrefix:@"debug."];
     if (![request[@"schema"] isEqual:@1] && !debug) return RVUSBError(@"invalid_request_schema");
-    NSArray *fields=debug ? @[@"schema",@"operation",@"credential",@"request_id",@"process_nonce",@"arguments"] : @[@"schema",@"operation",@"credential",@"topic",@"client_id",@"client_name"];
+    NSArray *fields=debug ? @[@"schema",@"operation",@"credential",@"request_id",@"process_nonce",@"arguments"] : @[@"schema",@"operation",@"credential",@"topic",@"client_id",@"client_name",@"run"];
     for (NSString *key in request) if (![fields containsObject:key]) return RVUSBError(@"unsupported_request_field");
     NSString *operation=request[@"operation"],*credential=request[@"credential"],*topic=request[@"topic"] ?: @"dearrow";
     if (![operation isKindOfClass:NSString.class] || ![credential isKindOfClass:NSString.class] || credential.length>64 || ![topic isKindOfClass:NSString.class]) return RVUSBError(@"invalid_request_values");
+    BOOL exportRun=[operation isEqual:@"token-export-take"] || [operation isEqual:@"token-export-cancel"];
+    id run=request[@"run"];
+    if (exportRun && (![run isKindOfClass:NSString.class] || [run length]!=36)) return RVUSBError(@"invalid_export_run");
+    if (!exportRun && run) return RVUSBError(@"unsupported_request_field");
     @synchronized(self) {
         if (!self.enabled || self.generation!=generation) return RVUSBError(@"bridge_paused");
         if ([operation isEqual:@"pair"]) {

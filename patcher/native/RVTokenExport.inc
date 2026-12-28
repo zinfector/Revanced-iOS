@@ -86,4 +86,3 @@ static void RVInstallTokenExport(void) {
     });
     RVTokenInstalled=data || upload;
 }
-
