@@ -157,7 +157,8 @@ int main(void) {
         UICollectionViewLayoutAttributes *off=wide[16],*stage=[off copy];
         stage.frame=CGRectMake(0,50,440,343);
         layout.source=wide;state.mounts=@{off.indexPath:stage};
-        assert([layout layoutAttributesForItemAtIndexPath:off.indexPath].frame.origin.y==50);
+        UICollectionViewLayoutAttributes *staged=[layout layoutAttributesForItemAtIndexPath:off.indexPath];
+        assert(staged.frame.origin.y==50);
         NSUInteger hits=0;
         for (UICollectionViewLayoutAttributes *item in [layout layoutAttributesForElementsInRect:CGRectMake(0,0,440,400)])
             if ([item.indexPath isEqual:off.indexPath]) { hits++;assert(item.frame.origin.y==50); }
