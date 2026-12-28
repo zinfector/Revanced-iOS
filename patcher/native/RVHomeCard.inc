@@ -18,6 +18,8 @@ static BOOL RVHomeAttachText(UICollectionViewCell *cell,RVHomeCardStyle *card) {
 }
 static void RVHomeClearCards(RVHomeState *state) {
     [CATransaction begin];[CATransaction setDisableActions:YES];
+    for (UIView *node in state.inlineNodes.allObjects) RVHomeResetInline(node);
+    [state.inlineNodes removeAllObjects];
     for (UICollectionViewCell *cell in state.styled.allObjects) RVHomeUnstyle(cell);
     [state.styled removeAllObjects];state.compactCards=0;
     [CATransaction commit];
@@ -155,6 +157,7 @@ static void RVHomeStyleCards(RVHomeState *s) {
     s.styling=YES;
     [CATransaction begin];[CATransaction setDisableActions:YES];
     @try {
+        for (UIView *node in s.inlineNodes.allObjects) RVHomeFitInline(node);
         id map=RVObject(RVObject(list,"dataController"),"visibleMap");
         if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@")) return;
         if (!s.styled) s.styled=[NSHashTable weakObjectsHashTable];

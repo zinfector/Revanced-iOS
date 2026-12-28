@@ -81,6 +81,16 @@ int main(void) {
     CHECK(!hcMetadata(136,89,56,90,16,0,1,&row));
     CHECK(!hcMetadata(136,NAN,56,133,16,0,1,&row));
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
+    HCCanvas canvas;
+    CHECK(!hcCanvas(0,0,&canvas) && !hcCanvas(NAN,117,&canvas));
+    for (int step=0;step<=200;step++) {
+        double card=136+fabs(step-100)*.72;
+        CHECK(hcCanvas(card,card*.5625,&canvas));
+        CHECK(fabs(canvas.width*canvas.scale-card)<1e-6);
+        CHECK(fabs(canvas.height*canvas.scale-card*.5625)<1e-6);
+        CHECK(fabs(canvas.width-320)<1e-6 && fabs(canvas.height-180)<1e-6);
+    }
+    CHECK(hcCanvas(440,247.5,&canvas) && canvas.scale==1);
     CHECK(hcProjectedHeight(440,343.6666667,208,2)==229);
     CHECK(hcProjectedHeight(440,323.6666667,208,2)==229);
     CHECK(hcProjectedHeight(440,367.6666667,208,2)==273);

@@ -38,6 +38,8 @@
 @property(nonatomic,copy) NSArray *retryPaths;
 @property(nonatomic) NSUInteger retryCount;
 @property(nonatomic) BOOL retryPending;
+@property(nonatomic,strong) NSHashTable<UIView *> *inlineNodes;
+@property(nonatomic) NSUInteger inlineFits;
 @property(nonatomic,strong) NSMapTable *known;
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
@@ -138,6 +140,7 @@ static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGP
 static void RVHomeVerify(RVHomeState *state);
 static NSIndexPath *RVHomeAnchor(UICollectionView *list,CGPoint point);
 #include "RVHomeLayout.inc"
+#include "RVHomeInline.inc"
 #include "RVHomeCard.inc"
 #include "RVHomeReflow.inc"
 #include "RVHomeInteractive.inc"
@@ -385,5 +388,5 @@ static void RVInstallHomeColumns(void) {
         };
     });
     RVHomeHooksReady=ready;
-    if (ready) RVHomeInstallCardLayout();
+    if (ready) { RVHomeInstallCardLayout();RVHomeInstallInline(); }
 }

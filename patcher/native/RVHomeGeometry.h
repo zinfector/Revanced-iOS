@@ -25,6 +25,15 @@ static inline int hcMaxColumns(double width,double minimum) {
 // Phone portrait uses a compact title and avatar rail. Allow 3 tiles
 // starting at 368pt, including the two margins and two inter-item gaps.
 static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
+// Keep the inline controls and video on a single logical canvas. Always
+// derive the scale from the destination, never from last frame's scale.
+typedef struct { double width,height,scale; } HCCanvas;
+static inline int hcCanvas(double width,double height,HCCanvas *out) {
+    if (!out || !isfinite(width) || !isfinite(height) || width<1 || height<1) return 0;
+    double logical=fmax(width,320);
+    *out=(HCCanvas){logical,height*logical/width,width/logical};
+    return 1;
+}
 // 21.39.4's regular compact video rail is 112pt, typically 96pt
 // at full width. Preserve larger bands such as supplemental actions.
 static inline double hcProjectedHeight(double w,double h,double target,int columns) {
