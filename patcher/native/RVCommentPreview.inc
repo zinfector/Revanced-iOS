@@ -258,7 +258,8 @@ static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
     UICollectionView *list=RVObject(panel,"engagementPanelCollectionView");
     if (![list isKindOfClass:UICollectionView.class] || list.window!=tap.window) { RVCommentStage(@"waiting_for_collection");return; }
     if (list.tracking || list.dragging || list.decelerating) { RVCommentFinish(tap,@"user_scrolled");return; }
-    CGRect viewport=CGRectIntersection(tap.window.bounds,[list convertRect:list.bounds toView:tap.window]);
+    CGRect listFrame=[list convertRect:list.bounds toView:tap.window];
+    CGRect viewport=CGRectIntersection(tap.window.bounds,listFrame);
     for (UIView *parent=list.superview;parent && parent!=tap.window;parent=parent.superview) {
         if (parent.hidden || parent.alpha<.05) { RVCommentStage(@"waiting_for_panel");return; }
         if (parent.clipsToBounds || parent==panel.viewIfLoaded)
@@ -275,22 +276,31 @@ static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
     if (!attr || CGRectIsEmpty(attr.frame) || map!=RVObject(RVObject(list,"dataController"),"visibleMap")) {
         RVCommentStage(@"waiting_for_layout");return;
     }
-    // A row can be partly visible while its text is entirely below the
-    // composer. Anchor on the text once attached, using the row only to
-    // materialize the off-screen target on the first pass.
+    // Align the whole comment, including avatar and author, directly below
+    // the current header. Re-measure after the filter strip collapses.
     CGFloat h=viewport.size.height;
-    CGFloat top=CGRectGetMinY(viewport)+MIN(108.0,h*.20);
-    UIView *header=RVObject(panel.viewIfLoaded,"headerView");
-    if ([header isKindOfClass:UIView.class] && header.window==tap.window && !header.hidden) {
-        CGFloat edge=CGRectGetMaxY([header convertRect:header.bounds toView:tap.window]);
-        if (edge>top && edge<CGRectGetMidY(viewport)) top=edge+6;
+    UIEdgeInsets insets=list.adjustedContentInset;
+    CGFloat edge=0;
+    BOOL hasHeader=NO;
+    for (NSString *name in @[@"currentHeaderView",@"elementHeaderView",@"headerView"]) {
+        UIView *header=RVObject(panel.viewIfLoaded,name.UTF8String);
+        if (![header isKindOfClass:UIView.class] || header.window!=tap.window || header.hidden || header.alpha<.05) continue;
+        CGRect frame=[header convertRect:header.bounds toView:tap.window];
+        if (CGRectIsEmpty(frame) || CGRectGetMaxY(frame)>=CGRectGetMidY(viewport)) continue;
+        edge=CGRectGetMaxY(frame);hasHeader=YES;break;
     }
+    CGFloat top=RVCommentTop(CGRectGetMinY(viewport),edge,CGRectGetMinY(listFrame)+insets.top,hasHeader);
     CGFloat bottom=CGRectGetMaxY(viewport)-MIN(94.0,h*.18);
-    CGFloat goal=top+(bottom-top)*.22;
+    if (!isfinite(top) || top>=bottom) { RVCommentStage(@"waiting_for_layout");return; }
+    CGRect row=[list convertRect:attr.frame toView:tap.window];
     CGRect text=RVCommentFrame(tap.target,tap.window,NO,NULL);
     BOOL visible=[list.indexPathsForVisibleItems containsObject:path];
-    BOOL mounted=!CGRectIsEmpty(text) && visible && CGRectIntersectsRect(text,[list convertRect:attr.frame toView:tap.window]);
+    BOOL mounted=!CGRectIsEmpty(text) && visible && CGRectIntersectsRect(text,row);
     BOOL readable=mounted && RVCommentReadable(text.origin.y,text.size.height,top,bottom);
+    BOOL aligned=RVCommentAtTop(row.origin.y,top);
+    RVCommentTrace[@"row_top_delta"]=@(round(row.origin.y-top));
+    RVCommentTrace[@"header_measured"]=@(hasHeader);
+    RVCommentTrace[@"top_aligned"]=@(aligned && readable);
     RVCommentTrace[@"matched_row_visible"]=@(visible);
     RVCommentTrace[@"text_attached"]=@(mounted);
     RVCommentTrace[@"text_readable"]=@(readable);
@@ -298,18 +308,14 @@ static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
     RVCommentTrace[@"safe_top"]=@(round(top));RVCommentTrace[@"safe_bottom"]=@(round(bottom));
     RVCommentTrace[@"offset"]=@(round(list.contentOffset.y));
     RVCommentTrace[@"moves"]=@(tap.moves);
-    if (readable && (text.origin.y<top+(bottom-top)*.46 || tap.moves>=2 || finalCheck)) {
-        RVCommentStage(@"text_in_view");return;
+    if (aligned) { RVCommentStage(readable ? @"row_at_top" : @"waiting_for_text");return; }
+    CGFloat offset=RVCommentOffset(list.contentOffset.y,row.origin.y,top,-insets.top,
+        list.contentSize.height-list.bounds.size.height+insets.bottom);
+    if (!isfinite(offset)) { RVCommentStage(@"waiting_for_layout");return; }
+    if (fabs(offset-list.contentOffset.y)<=1) {
+        RVCommentStage(readable ? @"scroll_limit" : @"waiting_for_text");return;
     }
     if (finalCheck || tap.moves>=3) { RVCommentStage(@"position_unconfirmed");return; }
-    CGRect row=[list convertRect:attr.frame toView:tap.window];
-    CGFloat anchor=mounted ? text.origin.y : row.origin.y;
-    UIEdgeInsets insets=list.adjustedContentInset;
-    CGFloat offset=RVCommentOffset(list.contentOffset.y,anchor,goal,-insets.top,
-        list.contentSize.height-list.bounds.size.height+insets.bottom);
-    if (!isfinite(offset) || fabs(offset-list.contentOffset.y)<2) {
-        RVCommentStage(readable ? @"text_in_view" : @"waiting_for_text");return;
-    }
     tap.moves++;RVCommentTrace[@"moves"]=@(tap.moves);
     RVCommentStage(@"scroll_requested");
     [list setContentOffset:CGPointMake(list.contentOffset.x,offset) animated:NO];

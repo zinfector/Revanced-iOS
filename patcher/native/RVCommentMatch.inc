@@ -28,8 +28,15 @@ static BOOL RVCommentSameText(NSString *preview,NSString *body) {
     if ([preview isEqualToString:body]) return YES;
     return MIN(preview.length,body.length)>=24 && ([body hasPrefix:preview] || [preview hasPrefix:body]);
 }
-// Coordinates in points, in the same window. Allow for both the collapsed
-// header and composer. Clamp to the actual scrollable interval at either end.
+// All inputs are window coordinates. The collection may already start
+// below the header. Never add the header height twice.
+static double RVCommentTop(double viewportTop,double headerBottom,double insetEdge,BOOL hasHeader) {
+    return MAX(viewportTop,hasHeader ? headerBottom : insetEdge);
+}
+static BOOL RVCommentAtTop(double rowTop,double top) {
+    return rowTop>=top-1 && rowTop<=top+1;
+}
+// Clamp to the actual scrollable interval at either end.
 static double RVCommentOffset(double offset,double anchor,double goal,double minimum,double maximum) {
     return MAX(minimum,MIN(maximum,offset+anchor-goal));
 }
