@@ -112,6 +112,17 @@ int main(void) {
         state.dirty=NO;[layout prepareLayout];assert(state.checking);
         state.measure=nil;[layout prepareLayout];
         assert([layout bottomYForIndexPath:b.indexPath]==-1);
+        state.list.effectiveUserInterfaceLayoutDirection=0;
+        UICollectionViewLayoutAttributes *left=cell(1,0,136,170),*middle=cell(2,170,136,190),*right=cell(3,360,136,180);
+        m.columns=3;m.videos=3;
+        m.roles=@{left.indexPath:@(HCVideo),middle.indexPath:@(HCVideo),right.indexPath:@(HCVideo)};
+        state.measure=m;layout.source=@[right,left,middle];[layout prepareLayout];
+        assert(state.plan.pairs==2);
+        tile=[layout layoutAttributesForItemAtIndexPath:right.indexPath];
+        assert(CGRectEqualToRect(tile.frame,CGRectMake(296,0,136,180)));
+        left.frame=CGRectMake(0,0,208,170);[layout prepareLayout];
+        assert(state.plan.pairs==2);
+        layout.source=@[left,middle];[layout prepareLayout];assert(!state.plan);
         puts("Home layout dispatch, frame consistency, RTL and rollback checks passed");
     }
     return 0;

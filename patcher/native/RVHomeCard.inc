@@ -9,7 +9,6 @@ static char RVHomeCardKey;
 @property(nonatomic) CGSize size;
 @property(nonatomic) float opacity;
 @property(nonatomic) CGAffineTransform moved;
-@property(nonatomic) CGRect channelFrame;
 @end
 @implementation RVHomeCardStyle @end
 
@@ -92,7 +91,7 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     if (!hcMetadata(w,tf.origin.y,channelX,cf.origin.y,cf.size.height,rtl,&meta)) return NO;
     RVHomeCardStyle *card=[RVHomeCardStyle new];
     card.root=root;card.titleNode=title;card.title=RVObject(title,"layer");
-    card.avatar=avatar;card.size=size;card.opacity=card.title.opacity;card.channelFrame=cf;
+    card.avatar=avatar;card.size=size;card.opacity=card.title.opacity;
     UILabel *label=[UILabel new];card.label=label;
     label.userInteractionEnabled=NO;label.isAccessibilityElement=NO;
     label.textAlignment=rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
@@ -139,6 +138,18 @@ static void RVHomeStyleCards(RVHomeState *s) {
     @finally { [CATransaction commit];s.styling=NO; }
 }
 static void RVHomeInstallCardLayout(void) {
+    // Texture can recycle a cell into a different surface before Home
+    // receives the next layout callback. Release overrides on the old node.
+    RVHook(@"_ASCollectionViewCell",@"prepareForReuse",@"v@:",NO,^id(IMP original,SEL sel) {
+        return ^(UICollectionViewCell *cell) {
+            if (objc_getAssociatedObject(cell,&RVHomeCardKey)) {
+                [CATransaction begin];[CATransaction setDisableActions:YES];
+                RVHomeUnstyle(cell);[CATransaction commit];
+            }
+            [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
+            ((void(*)(id,SEL))original)(cell,sel);
+        };
+    });
     RVHook(@"YTAsyncCollectionView",@"layoutSubviews",@"v@:",NO,^id(IMP original,SEL sel) {
         return ^(UICollectionView *list) {
             ((void(*)(id,SEL))original)(list,sel);

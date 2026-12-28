@@ -45,6 +45,14 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
             // Don't publish narrow attributes while the backing node is
             // still measured at its old width.
             if (fabs(f.size.width-hcWidth(m.width,m.columns))>1.1) {
+                // Retain a previous projection only for an unchanged set
+                // of paths. Never answer an insert with stale attributes.
+                RVHomePlan *prior=state.plan;
+                if (prior) {
+                    if (prior.cells.count!=cells.count) return nil;
+                    for (UICollectionViewLayoutAttributes *cell in cells)
+                        if (!prior.cells[cell.indexPath]) return nil;
+                }
                 state.projection=@"waiting_for_tile_width";return nil;
             }
             tiles++;
