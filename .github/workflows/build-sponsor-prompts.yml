@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -27,7 +27,7 @@ jobs:
         run: python build.py
       - name: Test Home feed hooks on macOS
         run: python -m unittest discover -s tests -p test_feed_ads.py -v
-      - name: Test Home pinch thresholds, media aspect ratio and cross-section geometry
+      - name: Test Home pinch travel at 60 and 120 Hz, media overlays and cross-section geometry
         run: |
           xcrun clang -Wall -Wextra -Werror -O2 tests/home_geometry.c -o build/home_geometry
           build/home_geometry
@@ -57,7 +57,7 @@ jobs:
               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip(),
               'clang': subprocess.check_output(['xcrun', '--sdk', 'iphoneos', 'clang', '--version'], text=True).strip(),
               'tests_run': True,
-              'test_scope': 'Home pinch interpolation, compact metadata geometry, native layout dispatch, comment preview matching, SponsorBlock marker geometry and swipe thresholds, Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
+              'test_scope': 'Home pinch travel, 60/120 Hz interpolation, thumbnail overlays, compact metadata geometry, native layout dispatch, comment preview matching, SponsorBlock marker geometry and swipe thresholds, Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
           }
           Path('build/cloud-build.json').write_text(json.dumps(provenance, indent=2)+'\n')
           PY
