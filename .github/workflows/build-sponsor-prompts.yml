@@ -1,8 +1,8 @@
-name: Build native collapsed queue startup with Xcode
+name: Build native token export with Xcode
 
 on:
   push:
-    branches: [fix/queue-miniplayer-start-0.3.72]
+    branches: [build/token-export-0.3.72]
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip(),
               'clang': subprocess.check_output(['xcrun', '--sdk', 'iphoneos', 'clang', '--version'], text=True).strip(),
               'tests_run': False,
-              'test_scope': 'Tests skipped at explicit user request',
+              'test_scope': 'Native compilation and packaging only. Client tests run locally.',
           }
           Path('build/cloud-build.json').write_text(json.dumps(provenance, indent=2)+'\n')
           PY

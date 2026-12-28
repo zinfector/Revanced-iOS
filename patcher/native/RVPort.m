@@ -378,6 +378,8 @@ static NSDictionary *RVSponsorReport(void) {
 
 #include "RVSettingsIcon.inc"
 #include "RVSettingsBridge.inc"
+#include "RVNativeHome.inc"
+#include "RVTokenExport.inc"
 #include "RVSettingsUI.inc"
 
 @interface RVSettingsEntrance : NSObject
@@ -437,6 +439,7 @@ __attribute__((constructor)) static void RVStart(void) {
         RVCompatible=RVCheckIdentity() && [RVConfig[@"schema"] intValue]==1;
         RVLog(RVCompatible ? @"YouTube 21.39.4 profile accepted" : @"App identity/config mismatch: hooks disabled");
         if (RVCompatible) { RVInstallQueue();RVInstallVoteIdentity();RVInstallVoteModel();RVInstallAuthentication();RVInstallMiniplayer();RVInstallSettingsBridge();RVObserveNetwork();RVInstallAds();RVInstallFeed();RVInstallPlayer();RVInstallExtras();RVShortsInstall();RVSPInstall(); }
+        if (RVCompatible) { RVInstallNativeHome();RVInstallTokenExport(); }
         dispatch_async(dispatch_get_main_queue(),^{
             static RVSettingsEntrance *entrance;entrance=[RVSettingsEntrance new];
             RVUSBResumeSavedDiagnostics();

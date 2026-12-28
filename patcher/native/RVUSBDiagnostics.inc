@@ -140,7 +140,7 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
             @"clients":@(self.clients.count),@"snapshot_pending":@(self.snapshotPending),
             @"patcher_version":RV_PORT_VERSION,@"build_source_sha256":RV_BUILD_SOURCE_SHA256,
             @"live_debugging_enabled":@(RVDBGEnabled()),@"debug_protocol_schema":@2,
-            @"operations":@[@"status",@"report",@"capture-start",@"capture-stop",@"probe"]};
+            @"operations":@[@"status",@"report",@"capture-start",@"capture-stop",@"probe",@"home-refresh",@"home-result",@"token-export-arm",@"token-export-take",@"token-export-cancel"]};
     }
 }
 - (NSString *)start {
@@ -200,6 +200,7 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
         self.pairingStorageStatus=RVUSBSavePairings(@{});
         if (self.pairingStorageStatus!=errSecSuccess) return @"Could not remove saved computers from the keychain. Unlock the iPhone and try again.";
         [self.pairings removeAllObjects];
+        RVHomeStop();RVTokenClear();
         self.failedPairings=0;
         self.accessCode=[[NSUUID.UUID.UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""] substringToIndex:8];
         for (NSNumber *client in self.clients) shutdown(client.intValue,SHUT_RDWR);
@@ -212,6 +213,7 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
     @synchronized(self) {
         if (!self.enabled) return;
         self.enabled=NO;self.generation++;self.accessCode=nil;
+        RVHomeStop();RVTokenClear();
         source=self.source;self.source=nil;self.listener=-1;owned=self.ownsCapture;self.ownsCapture=NO;
         self.resumeCapture=owned && RVDAUIDiagnosticsArmed;
         // Workers own close(). shutdown() interrupts their bounded read/write.
@@ -273,7 +275,7 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
         }
     });
     if ([operation isEqual:@"status"]) return @{@"schema":@1,@"ok":@YES,@"operation":operation,@"data":[self status]};
-    if (![@[@"report",@"capture-start",@"capture-stop",@"probe"] containsObject:operation]) return RVUSBError(@"unsupported_operation");
+    if (![@[@"report",@"capture-start",@"capture-stop",@"probe",@"home-refresh",@"home-result",@"token-export-arm",@"token-export-take",@"token-export-cancel"] containsObject:operation]) return RVUSBError(@"unsupported_operation");
     if ([operation isEqual:@"report"] && ![@[@"all",@"dearrow",@"watch",@"adblock",@"speed",@"ryd",@"sponsorblock",@"navigation"] containsObject:topic]) return RVUSBError(@"unsupported_report_topic");
     @synchronized(self) { if (self.snapshotPending) return RVUSBError(@"main_queue_snapshot_pending");self.snapshotPending=YES; }
     RVUSBDiagnosticTicket *ticket=[RVUSBDiagnosticTicket new];dispatch_semaphore_t completed=dispatch_semaphore_create(0);
@@ -288,7 +290,10 @@ static BOOL RVUSBWrite(int fd,const void *buffer,size_t length) {
             else if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) ticket.result=RVUSBError(@"app_not_foreground");
             else {
                 NSDictionary *data;
-                if ([operation isEqual:@"capture-start"]) { RVDAUIStartCapture();self.ownsCapture=YES;data=@{@"capture_armed":@YES}; }
+                if ([operation hasPrefix:@"token-export-"]) data=RVTokenOperation(operation,credential,request[@"run"]);
+                else if ([operation isEqual:@"home-refresh"]) data=RVHomeRefresh();
+                else if ([operation isEqual:@"home-result"]) data=RVHomeReport();
+                else if ([operation isEqual:@"capture-start"]) { RVDAUIStartCapture();self.ownsCapture=YES;data=@{@"capture_armed":@YES}; }
                 else if ([operation isEqual:@"capture-stop"]) { RVDAUIStopCapture();self.ownsCapture=NO;data=@{@"capture_armed":@NO}; }
                 else if ([operation isEqual:@"probe"]) {
                     BOOL armed=RVDAUIDiagnosticsArmed,started=RVDAUIProbeCurrentService();
