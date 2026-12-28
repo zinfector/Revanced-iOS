@@ -20,10 +20,25 @@ static inline size_t RVMergeIntervals(const RVInterval *input,size_t count,RVInt
     }
     return length;
 }
-static inline int RVMarkerBounds(RVInterval interval,double duration,double width,double *left,double *size) {
-    if (!left || !size || !RVIntervalValid(interval,1,0) || !isfinite(duration) || duration<=0 || !isfinite(width) || width<=0 || interval.start>duration) return 0;
-    *left=fmin(width,interval.start/duration*width);
-    *size=fmin(width-*left,fmax(2,(fmin(duration,interval.end)-interval.start)/duration*width));
+// Match YTWatchScrubberLayout. The progress spans the full track. Only
+// the dot's center is clamped to a radius at either end.
+static inline RVInterval RVSeekWindow(double duration,double minimum,double maximum) {
+    if (isfinite(minimum) && isfinite(maximum) && maximum>minimum && isfinite(maximum-minimum))
+        return (RVInterval){minimum,maximum};
+    return (RVInterval){0,isfinite(duration) && duration>0 ? duration : 0};
+}
+static inline int RVMarkerBounds(RVInterval interval,RVInterval window,double width,double *left,double *size) {
+    double span=window.end-window.start;
+    if (!left || !size || !RVIntervalValid(interval,1,0) || !isfinite(span) || span<=0 ||
+        !isfinite(width) || width<=0 || interval.start>window.end || interval.end<window.start) return 0;
+    *left=(fmax(interval.start,window.start)-window.start)/span*width;
+    if (interval.start==interval.end) {
+        *size=fmin(width,2);
+        *left=fmax(0,fmin(width-*size,*left-*size/2));
+    } else {
+        double right=(fmin(interval.end,window.end)-window.start)/span*width;
+        *size=right-*left;
+    }
     return *size>0;
 }
 #endif

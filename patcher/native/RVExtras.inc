@@ -373,6 +373,39 @@ static UIColor *RVSponsorColor(NSString *category) {
     unsigned int color=0;[[NSScanner scannerWithString:[value substringFromIndex:1]] scanHexInt:&color];
     return [UIColor colorWithRed:((color>>16)&255)/255.0 green:((color>>8)&255)/255.0 blue:(color&255)/255.0 alpha:.8];
 }
+static CGRect RVSeekTrack(UIView *bar) {
+    if (!RVCan(bar,"barFrame",@"{CGRect={CGPoint=dd}{CGSize=dd}}@:")) return CGRectZero;
+    CGRect track=((CGRect(*)(id,SEL))objc_msgSend)(bar,sel_registerName("barFrame"));
+    if (!isfinite(track.origin.x) || !isfinite(track.origin.y) || !isfinite(track.size.width) ||
+        !isfinite(track.size.height) || track.size.width<=0 || track.size.height<=0) return CGRectZero;
+    return track;
+}
+static RVInterval RVBarTimeWindow(UIView *bar) {
+    id state=RVObject(bar,"playingState");
+    NSString *source=@"playing_state";
+    double duration=RVDouble(state,"totalTimeSec");
+    if (!isfinite(duration) || duration<=0) { duration=RVDouble(bar,"totalTime");source=@"bar"; }
+    if (!isfinite(duration) || duration<=0) { duration=RVDouble(RVCurrentPlayer,"currentVideoTotalMediaTime");source=@"player"; }
+    RVInterval window=RVSeekWindow(duration,RVDouble(state,"minimumSeekableTimeSec"),RVDouble(state,"maximumSeekableTimeSec"));
+    RVSponsorValue(@"marker_duration_source",window.start!=0 || window.end!=duration ? @"seekable_range" : source);
+    return window;
+}
+// The modular bar restores its decoration order on each layout pass.
+// Move our noninteractive surface alone, never the app's native controls.
+static UIView *RVSeekScrubberHost(UIView *bar) {
+    UIView *circle=RVObject(bar,"scrubberCircle");
+    if ([circle isKindOfClass:UIView.class]) {
+        while (circle && circle.superview!=bar) circle=circle.superview;
+        if (circle) return circle;
+    }
+    Class base=NSClassFromString(@"YTPlayerBarScrubberDotDecorationView");
+    Class v1=NSClassFromString(@"YTPlayerBarScrubberDotDecorationViewV1");
+    Class v2=NSClassFromString(@"YTPlayerBarScrubberDotDecorationViewV2");
+    for (UIView *child in bar.subviews) {
+        if ([child isKindOfClass:base] || [child isKindOfClass:v1] || [child isKindOfClass:v2]) return child;
+    }
+    return nil;
+}
 static void RVLayoutSponsorMarkers(UIView *bar) {
     static const void *key=&key;
     UIView *surface=objc_getAssociatedObject(bar,key);
@@ -385,21 +418,39 @@ static void RVLayoutSponsorMarkers(UIView *bar) {
         RVSponsorValue(@"marker_active",@(active));RVSponsorValue(@"marker_rectangles",@0);
         RVSponsorValue(@"marker_view_kind",[bar isKindOfClass:NSClassFromString(@"YTModularPlayerBarView")] ? @"modular" : @"inline");
     }
-    if (!surface && active) { surface=[UIView new];surface.userInteractionEnabled=NO;surface.clipsToBounds=YES;[bar addSubview:surface];objc_setAssociatedObject(bar,key,surface,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    surface.hidden=!active;if (!active) return;
-    double duration=RVDouble(bar,"totalTime");
-    NSString *durationSource=@"bar";
-    if (!isfinite(duration) || duration<=0) { duration=RVDouble(RVObject(bar,"playingState"),"totalTimeSec");durationSource=@"playing_state"; }
-    if (!isfinite(duration) || duration<=0) { duration=RVDouble(RVCurrentPlayer,"currentVideoTotalMediaTime");durationSource=@"player"; }
-    RVSponsorValue(@"marker_duration_source",durationSource);
-    RVSponsorValue(@"marker_duration_valid",@(isfinite(duration) && duration>0));
-    if (!isfinite(duration) || duration<=0) { surface.hidden=YES;return; }
-    CGRect track=bar.bounds;
-    if (RVCan(bar,"barFrame",@"{CGRect={CGPoint=dd}{CGSize=dd}}@:"))
-        track=((CGRect(*)(id,SEL))objc_msgSend)(bar,sel_registerName("barFrame"));
-    if (!isfinite(track.origin.x) || !isfinite(track.origin.y) || !isfinite(track.size.width) || track.size.width<=0) { surface.hidden=YES;return; }
-    surface.frame=CGRectMake(track.origin.x,fmax(CGRectGetMinY(bar.bounds),track.origin.y-1),track.size.width,4);
-    [bar bringSubviewToFront:surface];
+    if (!active || !session.rawSegments.count) { surface.hidden=YES;return; }
+    RVInterval window=RVBarTimeWindow(bar);
+    CGRect track=RVSeekTrack(bar);
+    RVSponsorValue(@"marker_duration_valid",@(window.end>window.start));
+    if (CGRectIsEmpty(track) || window.end<=window.start) { surface.hidden=YES;return; }
+    if (!surface) {
+        surface=[UIView new];surface.userInteractionEnabled=NO;surface.clipsToBounds=YES;
+        objc_setAssociatedObject(bar,key,surface,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *dot=RVSeekScrubberHost(bar);
+    if (dot) {
+        NSArray *siblings=bar.subviews;
+        NSUInteger index=[siblings indexOfObjectIdenticalTo:dot];
+        if (!index || index==NSNotFound || siblings[index-1]!=surface) [bar insertSubview:surface belowSubview:dot];
+    } else {
+        // Some compact bars have a track without a thumb.
+        Class progress=NSClassFromString(@"YTPlayerBarProgressDecorationView");
+        UIView *last=nil;
+        for (UIView *child in bar.subviews) if ([child isKindOfClass:progress]) last=child;
+        if (last) [bar insertSubview:surface aboveSubview:last];
+        else if (surface.superview!=bar) [bar addSubview:surface];
+    }
+    surface.hidden=NO;
+    surface.frame=track;
+    if (RVEnabled(@"diagnostics")) {
+        NSArray *siblings=bar.subviews;
+        RVSponsorValue(@"marker_geometry",@{@"track_x":@(track.origin.x),@"track_y":@(track.origin.y),
+            @"width":@(track.size.width),@"height":@(track.size.height),@"start_sec":@(window.start),@"end_sec":@(window.end),
+            @"scrubber":dot ? NSStringFromClass(dot.class) : @"absent",
+            @"below_scrubber":@(dot && [siblings indexOfObjectIdenticalTo:surface]<[siblings indexOfObjectIdenticalTo:dot]),
+            @"center_delta":@(CGRectGetMidY(surface.frame)-CGRectGetMidY(track))});
+    }
+    [CATransaction begin];[CATransaction setDisableActions:YES];
     surface.layer.sublayers=nil;
     NSMutableDictionary<NSString *,UIBezierPath *> *paths=[NSMutableDictionary dictionary];
     NSUInteger rectangles=0;
@@ -407,12 +458,13 @@ static void RVLayoutSponsorMarkers(UIView *bar) {
         NSString *category=segment[@"category"];
         if ([RVSponsorBehavior(category) isEqual:@"ignore"]) continue;
         double left,width;
-        if (!RVMarkerBounds((RVInterval){[segment[@"start"] doubleValue],[segment[@"end"] doubleValue]},duration,surface.bounds.size.width,&left,&width)) continue;
+        if (!RVMarkerBounds((RVInterval){[segment[@"start"] doubleValue],[segment[@"end"] doubleValue]},window,surface.bounds.size.width,&left,&width)) continue;
         UIBezierPath *path=paths[category];if (!path) { path=[UIBezierPath bezierPath];paths[category]=path; }
-        [path appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(left,0,width,4)]];
+        [path appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(left,0,width,surface.bounds.size.height)]];
         rectangles++;
     }
     for (NSString *category in paths) { CAShapeLayer *layer=[CAShapeLayer layer];layer.frame=surface.bounds;layer.path=paths[category].CGPath;layer.fillColor=RVSponsorColor(category).CGColor;[surface.layer addSublayer:layer]; }
+    [CATransaction commit];
     RVSponsorValue(@"marker_rectangles",@(rectangles));
 }
 @implementation RVSeekbarTap
@@ -421,9 +473,10 @@ static void RVLayoutSponsorMarkers(UIView *bar) {
 }
 - (void)tap:(UITapGestureRecognizer *)gesture {
     if (gesture.state!=UIGestureRecognizerStateEnded || !RVEnabled(@"tap_to_seek") || !RVOrdinaryContent(RVCurrentPlayback)) return;
-    UIView *bar=gesture.view;double width=bar.bounds.size.width,duration=RVDouble(RVCurrentPlayer,"currentVideoTotalMediaTime");
+    UIView *bar=gesture.view;CGRect track=RVSeekTrack(bar);RVInterval window=RVBarTimeWindow(bar);
     CGPoint point=[gesture locationInView:bar];
-    if (width>0 && isfinite(duration) && duration>0 && point.x>=0 && point.x<=width) RVSeekSeconds(duration*(point.x/width));
+    if (!CGRectIsEmpty(track) && window.end>window.start && point.x>=CGRectGetMinX(track) && point.x<=CGRectGetMaxX(track))
+        RVSeekSeconds(window.start+(window.end-window.start)*((point.x-track.origin.x)/track.size.width));
 }
 @end
 static void RVAttachBarTap(UIView *view) {

@@ -1,15 +1,15 @@
-name: Check Home layout after video exit with Xcode
+name: Check SponsorBlock seekbar alignment with Xcode
 
 on:
   push:
-    branches: [fix/home-return-0.3.72]
+    branches: [fix/seekbar-0.3.72]
 
 permissions:
   contents: read
 
 jobs:
   native:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -29,6 +29,10 @@ jobs:
         run: python -m unittest discover -s tests -p test_feed_ads.py -v
       - name: Test playback speed preset on macOS
         run: python -m unittest discover -s tests -p 'test_speed*.py' -v
+      - name: Test SponsorBlock marker geometry with Apple Clang
+        run: |
+          xcrun clang -Wall -Wextra -Werror -O2 tests/intervals.c -o build/intervals
+          build/intervals
       - name: Record compiler and cloud build provenance
         run: |
           python - <<'PY'
@@ -41,7 +45,7 @@ jobs:
               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip(),
               'clang': subprocess.check_output(['xcrun', '--sdk', 'iphoneos', 'clang', '--version'], text=True).strip(),
               'tests_run': True,
-              'test_scope': 'Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
+              'test_scope': 'SponsorBlock marker geometry, Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
           }
           Path('build/cloud-build.json').write_text(json.dumps(provenance, indent=2)+'\n')
           PY
