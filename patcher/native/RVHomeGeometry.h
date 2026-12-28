@@ -25,6 +25,12 @@ static inline int hcMaxColumns(double width,double minimum) {
 // Phone portrait uses a compact title and avatar rail. Allow 3 tiles
 // starting at 368pt, including the two margins and two inter-item gaps.
 static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
+// On 21.39.4 the native menu is centered 36 points from the trailing
+// edge of both 136pt and 208pt tiles. Test its untransformed footprint.
+static inline int hcMenuCandidate(double trailing,double centerY,double titleY,double w,double h) {
+    return trailing>=17 && trailing<=43 && fabs(centerY-titleY-10)<=11 &&
+        w>=14 && w<=56 && h>=10 && h<=56 && fabs(h-w)<=18;
+}
 typedef struct { HCFrame title,avatar,channel; double font,menuX,menuY; } HCMeta;
 static inline int hcMetadata(double width,double titleY,double channelX,double channelY,
                              double lineHeight,int rtl,int hasMenu,HCMeta *out) {

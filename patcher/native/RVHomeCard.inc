@@ -47,14 +47,11 @@ static CALayer *RVHomeControl(CALayer *root,CGFloat width,CGFloat y,BOOL rtl,BOO
             CGFloat leading=rtl ? width-CGRectGetMaxX(f) : f.origin.x;
             CGFloat trailing=width-leading-f.size.width/2;
             BOOL match=menu ?
-                (trailing>=10 && trailing<=32 && fabs(CGRectGetMidY(f)-y-10)<=8 &&
-                 f.size.width>=14 && f.size.width<=52 && f.size.height>=12 && f.size.height<=52 &&
-                 fabs(f.size.height-f.size.width)<=12) :
+                hcMenuCandidate(trailing,CGRectGetMidY(f),y,f.size.width,f.size.height) :
                 (leading>=0 && leading<=21 && fabs(f.origin.y-y)<=9 && f.size.width>=26 &&
                  f.size.width<=46 && fabs(f.size.height-f.size.width)<=3);
-            if (match &&
-                CATransform3DIsIdentity(p.transform) && fabs(p.anchorPoint.x-.5)<.01 &&
-                fabs(p.anchorPoint.y-.5)<.01) return p;
+            if (match && CATransform3DIsIdentity(p.transform) && (menu ||
+                (fabs(p.anchorPoint.x-.5)<.01 && fabs(p.anchorPoint.y-.5)<.01))) return p;
         }
         for (CALayer *c in p.sublayers) if (layers.count<280) [layers addObject:c];
     }
@@ -145,7 +142,9 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     if (menu) {
         card.menu=menu;
         CGPoint center=[menu.superlayer convertPoint:CGPointMake(meta.menuX,meta.menuY) fromLayer:cell.layer];
-        card.menuTransform=CGAffineTransformMakeTranslation(center.x-menu.position.x,center.y-menu.position.y);
+        CGPoint original=[menu.superlayer convertPoint:CGPointMake(CGRectGetMidX(menu.bounds),CGRectGetMidY(menu.bounds))
+                                             fromLayer:menu];
+        card.menuTransform=CGAffineTransformMakeTranslation(center.x-original.x,center.y-original.y);
     }
     objc_setAssociatedObject(cell,&RVHomeCardKey,card,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [s.styled addObject:cell];

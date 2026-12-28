@@ -13,6 +13,11 @@ int main(void) {
     CHECK(hcMaxColumns(440,180)==2 && hcMaxColumns(572,180)==3);
     CHECK(hcMaxColumns(NAN,180)==1 && hcMaxColumns(440,0)==1);
     CHECK(hcPhoneColumns(440)==3 && hcPhoneColumns(390)==3 && hcPhoneColumns(367)==2);
+    CHECK(hcMenuCandidate(136-(108-8),100,90,48,48));
+    CHECK(hcMenuCandidate(208-(180-8),140,130,24,24));
+    CHECK(!hcMenuCandidate(80,100,90,36,36));
+    CHECK(!hcMenuCandidate(36,148,90,48,48));
+    CHECK(!hcMenuCandidate(36,100,90,64,95));
     CHECK(hcWidth(440,3)==136 && hcPhoneColumns(368)==3 && hcPhoneColumns(230)==1);
     HCMeta row;
     CHECK(hcMetadata(208,130,56,175,16,0,1,&row));
