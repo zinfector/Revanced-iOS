@@ -15,6 +15,7 @@ static BOOL RVSPIsScrubbing(void);
 @property(nonatomic,copy) NSString *gate;
 @property(nonatomic,copy) NSString *policy;
 @property(nonatomic,strong) NSDictionary *range;
+@property(nonatomic,copy) NSDictionary *dismissedRange;
 @property(nonatomic,strong) NSDictionary *pending;
 @property(nonatomic,strong) NSDictionary *undo;
 @property(nonatomic,strong) NSDictionary *replay;
@@ -51,6 +52,7 @@ static NSDictionary *RVSPSnapshot(RVSponsorPromptState *state,NSString *event) {
         @"generation":@(state.generation),@"binding":@(state.binding),@"prompt_serial":@(state.serial),@"mode":state.mode ?: @"hidden",
         @"first_blocked_checkpoint":state.gate ?: @"not_observed",@"binding_matches":@(RVSPBound(state)),
         @"pending_seek":@(state.pending!=nil),@"undo_available":@(state.undo && state.undoRemaining>0),
+        @"manual_prompt_dismissed":@(state.dismissedRange!=nil),
         @"undo_visible_seconds_remaining":@(MAX(0,state.undoRemaining)),@"replay_suppression_active":@(state.replay!=nil),
         @"selected_category":state.range[@"category"] ?: @"none",@"range_member_count":@( [state.range[@"members"] count]),
         @"state":state.values.copy ?: @{}};
@@ -63,7 +65,7 @@ static void RVSPEvent(RVSponsorPromptState *state,NSString *event) {
     [state.history addObject:RVSPSnapshot(state,event)];
 }
 static void RVSPMode(RVSponsorPromptState *state,NSString *mode,NSDictionary *range,NSString *gate) {
-    if (![state.mode isEqual:mode] || ![state.range isEqual:range] || ![state.gate isEqual:gate]) {
+    if (![state.mode isEqual:mode] || (state.range!=range && ![state.range isEqual:range]) || ![state.gate isEqual:gate]) {
         state.mode=mode;state.range=range;state.gate=gate;state.serial=++RVSPSerial;
         RVSPEvent(state,@"selection_changed");
     }
@@ -279,7 +281,11 @@ static void RVSPChoose(RVSponsorPromptState *state,BOOL allowAutomatic) {
     }
     if (state.undo && state.undoRemaining>0) { RVSPMode(state,@"undo",state.undo,@"ready");return; }
     NSArray *manual=RVSPRanges(state.session,NO,NO);
-    for (NSDictionary *r in manual) if (RVSPContains(r,state.seconds)) { RVSPMode(state,@"manual",r,@"ready");return; }
+    for (NSDictionary *r in manual) if (RVSPContains(r,state.seconds)) {
+        if ([state.dismissedRange isEqual:r]) RVSPMode(state,@"hidden",nil,@"manual_prompt_dismissed");
+        else RVSPMode(state,@"manual",r,@"ready");
+        return;
+    }
     for (NSDictionary *p in state.session.rawSegments) if ([p[@"action"] isEqual:@"poi"] &&
         !state.session.highlightApplied && state.seconds<[p[@"start"] doubleValue] &&
         ![@[@"ignore",@"seekbar-only"] containsObject:RVSponsorBehavior(p[@"category"])] &&
@@ -300,6 +306,7 @@ static void RVSPClock(RVPlaybackSession *session,double seconds) {
         }
     }
     state.previousSeconds=state.seconds;state.seconds=seconds;state.clockWall=wall;state.clockKnown=YES;
+    if (state.dismissedRange && !RVSPContains(state.dismissedRange,seconds)) state.dismissedRange=nil;
     state.values[@"content_time_seconds"]=@(seconds);RVSPConfirm(state,seconds);
     if (state.replay && !state.pending && (seconds<[state.replay[@"start"] doubleValue]-.5 || seconds>=[state.replay[@"end"] doubleValue]-.08)) {
         state.replay=nil;RVSPEvent(state,@"replay_exited");

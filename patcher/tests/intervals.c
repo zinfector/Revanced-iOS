@@ -1,9 +1,20 @@
 #include "../native/RVIntervals.h"
+#include "../native/RVSponsorSwipe.h"
 #include "../native/RVImageHeader.h"
 #include "../native/RVMiniplayerSupport.h"
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"interval check failed on line %d\n",__LINE__);return 1; } } while (0)
 int main(void) {
+    CHECK(RVSPRightward(150,10) && !RVSPRightward(-150,0) && !RVSPRightward(30,50));
+    CHECK(RVSPCommitSwipe(42,3,80,120));
+    CHECK(RVSPCommitSwipe(17,-2,580,120));
+    CHECK(!RVSPCommitSwipe(9,0,580,120));
+    CHECK(!RVSPCommitSwipe(28,2,20,120));
+    CHECK(!RVSPCommitSwipe(-61,2,80,120));
+    CHECK(!RVSPCommitSwipe(80,83,920,120));
+    CHECK(!RVSPCommitSwipe(50,0,-500,120));
+    CHECK(!RVSPCommitSwipe(50,0,30,NAN));
+    CHECK(!RVSPCommitSwipe(50,NAN,30,120));
     RVInterval ranges[]={{0,4},{2,8},{8,10},{12,14},{12,13},{20,30}},out[6];
     CHECK(RVMergeIntervals(ranges,6,out,6)==3);
     CHECK(out[0].start==0 && out[0].end==10 && out[1].start==12 && out[1].end==14 && out[2].end==30);

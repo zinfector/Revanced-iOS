@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // A private native skip-view instance with content-seek actions only.
+#include "RVSponsorSwipe.h"
 static const void *RVSPHostKey=&RVSPHostKey;
 static __weak UIView *RVSPOverlay;
 static BOOL RVSPRefreshing;
@@ -40,7 +41,7 @@ static NSString *RVSPTitle(RVSponsorPromptState *state) {
         @"filler":@"Skip filler",@"hook":@"Skip hook"};
     return NSLocalizedString(titles[state.range[@"category"]] ?: @"Skip segment",nil);
 }
-@interface RVSponsorPromptHost : UIView
+@interface RVSponsorPromptHost : UIView <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) RVSponsorPromptState *state;
 @property(nonatomic,strong) UIView *nativeView;
 @property(nonatomic,strong) UIButton *nativeButton;
@@ -48,14 +49,56 @@ static NSString *RVSPTitle(RVSponsorPromptState *state) {
 @property(nonatomic) CGRect hitRect;
 @property(nonatomic) NSUInteger serial;
 @property(nonatomic) BOOL timerScheduled;
+@property(nonatomic) NSUInteger dragSerial;
+@property(nonatomic,strong) UIPanGestureRecognizer *dismissPan;
 - (void)pressed:(id)sender;
 @end
 @implementation RVSponsorPromptHost
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (self.hidden || self.alpha<.05 || !self.nativeButton.enabled || !CGRectContainsPoint(self.hitRect,point)) return nil;
+    if (!self.userInteractionEnabled || self.hidden || self.alpha<.05 || !self.nativeButton.enabled || !CGRectContainsPoint(self.hitRect,point)) return nil;
     return self.nativeButton;
 }
-- (void)pressed:(id)sender { RVSPAct(self.state,self.serial,NO); }
+- (void)pressed:(id)sender { if (!self.dragSerial) RVSPAct(self.state,self.serial,NO); }
+- (BOOL)canDismiss {
+    RVSponsorPromptState *state=self.state;
+    return state.host==self && state.serial==self.serial && [state.mode isEqual:@"manual"] &&
+        RVSPBound(state) && !state.pending && RVSPContains(state.range,state.seconds) && !RVSPPresentationGate();
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if (gesture!=self.dismissPan) return [super gestureRecognizerShouldBegin:gesture];
+    CGPoint v=[self.dismissPan velocityInView:self.superview];
+    return [self canDismiss] && RVSPRightward(v.x,v.y);
+}
+- (void)movePrompt:(CGFloat)offset {
+    // Layout recomputes the native button frame on every clock tick.
+    // Move its transparent host's bounds so layout cannot reset the drag.
+    CGRect bounds=self.bounds;bounds.origin.x=-offset;self.bounds=bounds;
+}
+- (void)dragPrompt:(UIPanGestureRecognizer *)pan {
+    if (pan.state==UIGestureRecognizerStateBegan) self.dragSerial=self.serial;
+    if (!self.dragSerial) return;
+    if (self.dragSerial!=self.serial || ![self canDismiss]) {
+        self.dragSerial=0;[self movePrompt:0];return;
+    }
+    CGPoint delta=[pan translationInView:self.superview];
+    if (pan.state==UIGestureRecognizerStateBegan || pan.state==UIGestureRecognizerStateChanged) {
+        [self movePrompt:MAX(0,delta.x)];return;
+    }
+    self.dragSerial=0;
+    if (pan.state==UIGestureRecognizerStateEnded &&
+        RVSPCommitSwipe(delta.x,delta.y,[pan velocityInView:self.superview].x,self.nativeView.bounds.size.width)) {
+        RVSponsorPromptState *state=self.state;
+        state.dismissedRange=state.range;
+        RVSPEvent(state,@"swipe_dismissed");
+        RVSPMode(state,@"hidden",nil,@"manual_prompt_dismissed");
+        RVSPDetach(state.session,@"swipe_dismissed");
+        RVSPSaveForeground(state,@"swipe_dismissed");
+    } else {
+        [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : .16 delay:0
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+            animations:^{ [self movePrompt:0]; } completion:nil];
+    }
+}
 @end
 static void RVSPDetach(RVPlaybackSession *session,NSString *reason) {
     RVSponsorPromptState *state=session.promptState;
@@ -63,9 +106,15 @@ static void RVSPDetach(RVPlaybackSession *session,NSString *reason) {
     if (host) {
         UIView *parent=host.superview;
         [host.nativeButton removeTarget:host action:@selector(pressed:) forControlEvents:UIControlEventTouchUpInside];
-        [host removeFromSuperview];
         if (objc_getAssociatedObject(parent,RVSPHostKey)==host) objc_setAssociatedObject(parent,RVSPHostKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         state.host=nil;state.visibleWall=0;state.values[@"host_attached"]=@NO;state.values[@"cleanup_reason"]=reason;
+        host.userInteractionEnabled=NO;
+        if ([reason isEqual:@"swipe_dismissed"] && !UIAccessibilityIsReduceMotionEnabled()) {
+            CGFloat exit=MAX(-host.bounds.origin.x,host.bounds.size.width-CGRectGetMinX(host.nativeView.frame)+1);
+            [UIView animateWithDuration:.18 delay:0 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+                animations:^{ [host movePrompt:exit];host.alpha=0; }
+                completion:^(BOOL finished){ [host removeFromSuperview]; }];
+        } else [host removeFromSuperview];
     }
 }
 static RVSponsorPromptHost *RVSPCreate(RVSponsorPromptState *state) {
@@ -103,6 +152,10 @@ static RVSponsorPromptHost *RVSPCreate(RVSponsorPromptState *state) {
     ((void(*)(id,SEL,long long,long long))objc_msgSend)(native,sel_registerName("setSkipViewForAdAdIndex:totalAdCount:"),0,0);
     ((void(*)(id,SEL,id,SEL))objc_msgSend)(native,sel_registerName("addDidPressSkipAdTarget:action:"),host,@selector(pressed:));
     [host addSubview:native];
+    host.dismissPan=[[UIPanGestureRecognizer alloc] initWithTarget:host action:@selector(dragPrompt:)];
+    host.dismissPan.maximumNumberOfTouches=1;host.dismissPan.cancelsTouchesInView=YES;
+    host.dismissPan.delegate=host;
+    [control addGestureRecognizer:host.dismissPan];
     state.values[@"native_wrapper_class"]=NSStringFromClass(native.class);
     state.values[@"native_button_class"]=NSStringFromClass(control.class);state.values[@"native_target_audit_passed"]=@YES;
     state.values[@"native_style"]=@"QTM native font/padding/theme/shape; frosted provider unmapped";
@@ -164,7 +217,10 @@ static void RVSPLayout(UIView *view) {
     if (!gate) for (NSString *selector in @[@"autonavEndscreenView",@"autonavPreviewView",@"splashScreenView",@"fineScrubberOverlayView"])
         if (RVSPVisible(RVObject(view,selector.UTF8String))) { gate=@"foreground_player_surface";break; }
     if (gate) {
-        if (state.host) { state.host.hidden=YES;state.visibleWall=0; }
+        if (state.host) {
+            RVSponsorPromptHost *blocked=(id)state.host;
+            blocked.dragSerial=0;[blocked movePrompt:0];blocked.hidden=YES;state.visibleWall=0;
+        }
         state.values[@"presentation_gate"]=gate;state.gate=gate;
         RVSPSaveForeground(state,@"blocked_layout");return;
     }
@@ -177,6 +233,7 @@ static void RVSPLayout(UIView *view) {
             RVSponsorPromptHost *old=objc_getAssociatedObject(view,RVSPHostKey);[old removeFromSuperview];
             [view addSubview:host];objc_setAssociatedObject(view,RVSPHostKey,host,OBJC_ASSOCIATION_RETAIN_NONATOMIC);state.host=host;
         }
+        if (host.serial!=state.serial) { host.dragSerial=0;[host movePrompt:0]; }
         host.frame=view.bounds;host.serial=state.serial;host.nativeButton.enabled=YES;
         BOOL fullscreen=RVBool(view,"isFullscreen"),undo=[state.mode isEqual:@"undo"];
         ((void(*)(id,SEL,BOOL))objc_msgSend)(host.nativeView,sel_registerName("setFullscreen:"),fullscreen);
@@ -185,6 +242,7 @@ static void RVSPLayout(UIView *view) {
         [host.nativeButton setImage:undo ? [UIImage systemImageNamed:@"arrow.uturn.backward"] : host.forwardImage forState:UIControlStateNormal];
         host.nativeButton.accessibilityLabel=title;
         host.nativeButton.accessibilityHint=undo ? @"Return before the skipped segment and play it without automatic skipping." : @"Seek past this content segment.";
+        if ([state.mode isEqual:@"manual"]) host.nativeButton.accessibilityHint=@"Tap to skip or swipe right to dismiss for this segment.";
         host.nativeButton.accessibilityIdentifier=undo ? @"rv_sponsor_undo" : @"rv_sponsor_skip";
         [host.nativeButton sizeToFit];[host.nativeView sizeToFit];
         CGSize size=[host.nativeView sizeThatFits:CGSizeMake(CGRectGetWidth(view.bounds),CGFLOAT_MAX)];
