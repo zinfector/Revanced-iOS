@@ -1,55 +1,39 @@
 // SPDX-License-Identifier: MIT
-// The active WatchView can be reparented independently of the Elements
-// player node. Follow the live view hierarchy to a classified Home cell.
-static char RVHomeCanvasKey;
+// Only the Home Elements container owns this correction. Never change
+// UIView frames, bounds, transforms or layout invalidation from playback.
+static char RVHomeCanvasKey,RVHomeCanvasPending;
 @interface RVHomeCanvas : NSObject
-@property(nonatomic,weak) UIView *parent;
 @property(nonatomic,weak) UICollectionViewCell *cell;
-@property(nonatomic) BOOL clipped;
-@property(nonatomic) CGRect original;
-@property(nonatomic) CGAffineTransform applied;
+@property(nonatomic) CATransform3D applied;
 @end
 @implementation RVHomeCanvas @end
-
 static BOOL RVHomeWatchHost(UIView *view) {
     return [view isKindOfClass:NSClassFromString(@"YTInlineMutedPlaybackWatchView")];
 }
-static BOOL RVHomePlayerHost(UIView *view) {
-    return [view isKindOfClass:NSClassFromString(@"YTPlayerView")];
+static UIView *RVHomeInlinePlayer(UIView *watch) {
+    UIView *player=RVObject(watch,"playerView");
+    return [player isKindOfClass:UIView.class] && player.superview==watch ? player : nil;
 }
 static void RVHomeResetInline(UIView *host) {
     RVHomeCanvas *record=objc_getAssociatedObject(host,&RVHomeCanvasKey);
     if (!record) return;
     objc_setAssociatedObject(host,&RVHomeCanvasKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!CGAffineTransformEqualToTransform(host.transform,record.applied)) return;
-    host.transform=CGAffineTransformIdentity;host.clipsToBounds=record.clipped;
-    if (host.superview && host.superview==record.parent) {
-        host.frame=record.original;
-        [host.superview setNeedsLayout];
+    if (!CATransform3DIsIdentity(record.applied) &&
+        CATransform3DEqualToTransform(host.layer.sublayerTransform,record.applied)) {
+        [CATransaction begin];[CATransaction setDisableActions:YES];
+        host.layer.sublayerTransform=CATransform3DIdentity;
+        [CATransaction commit];
     }
-    [host setNeedsLayout];
-}
-static UIView *RVHomeInlinePlayer(UIView *host) {
-    if (RVHomePlayerHost(host)) return host;
-    if (!RVHomeWatchHost(host)) return nil;
-    UIView *player=RVObject(host,"playerView");
-    if ([player isKindOfClass:UIView.class] && player.superview==host) return player;
-    for (UIView *view in host.subviews) if (RVHomePlayerHost(view)) return view;
-    return nil;
-}
-static UIView *RVHomePlaybackRoot(UIView *player) {
-    for (UIView *v=player.superview;v && ![v isKindOfClass:UICollectionViewCell.class];v=v.superview)
-        if (RVHomeWatchHost(v)) return v;
-    return player;
 }
 static void RVHomeFitInline(UIView *host) {
     RVHomeCanvas *record=objc_getAssociatedObject(host,&RVHomeCanvasKey);
-    if (!host.window || !host.superview || (RVHomePlayerHost(host) && RVHomePlaybackRoot(host)!=host)) {
+    UIView *player=RVHomeInlinePlayer(host);
+    if (!host.window || !player || !RVHomeWatchHost(host) ||
+        ![host.superview isKindOfClass:NSClassFromString(@"YTElementsInlineMutedPlaybackView")]) {
         RVHomeResetInline(host);return;
     }
     UICollectionViewCell *cell=nil;
     RVHomeState *s=nil;
-    // An Elements host may include its own inner scroll or collection view.
     for (UIView *v=host.superview;v;v=v.superview) {
         if ([v isKindOfClass:UICollectionViewCell.class]) cell=(UICollectionViewCell *)v;
         if (cell && [v isKindOfClass:UICollectionView.class]) {
@@ -60,7 +44,7 @@ static void RVHomeFitInline(UIView *host) {
     }
     if (!s || !cell) { RVHomeResetInline(host);return; }
     if (!s.inlineNodes) s.inlineNodes=[NSHashTable weakObjectsHashTable];
-    [s.inlineNodes addObject:host];
+    if (![s.inlineNodes containsObject:host]) [s.inlineNodes addObject:host];
     if (s.busy || s.dirty || s.preview) return;
     NSIndexPath *path=[s.list indexPathForCell:cell];
     CGFloat w=cell.bounds.size.width;
@@ -68,40 +52,41 @@ static void RVHomeFitInline(UIView *host) {
         fabs(w-hcWidth(s.measure.width,s.measure.columns))>1.1 || cell.bounds.size.height<w*.5625) {
         RVHomeResetInline(host);return;
     }
-    if (record && (record.parent!=host.superview || record.cell!=cell)) {
-        RVHomeResetInline(host);record=nil;
-    }
-    if (!CGAffineTransformIsIdentity(host.transform) &&
-        (!record || !CGAffineTransformEqualToTransform(host.transform,record.applied))) return;
-    CGRect target=[host.superview convertRect:CGRectMake(0,0,w,w*.5625) fromView:cell];
-    HCCanvas fit;
-    if (!hcCanvas(target.size.width,target.size.height,&fit) ||
-        !isfinite(target.origin.x) || !isfinite(target.origin.y)) return;
+    CATransform3D now=host.layer.sublayerTransform;
+    if (!CATransform3DIsIdentity(now) && (!record || !CATransform3DEqualToTransform(now,record.applied))) return;
+    // The player's own layer.frame excludes the parent sublayerTransform.
+    // Convert only as far as the watch, so neither input contains our output.
+    CGRect src=player.layer.frame;
+    CGRect target=[host convertRect:CGRectMake(0,0,w,w*.5625) fromView:cell];
+    CGPoint anchor=host.layer.anchorPoint;
+    CGRect bounds=host.bounds;
+    HCInlineFit fit;
+    if (!hcInlineFit((HCFrame){src.origin.x,src.origin.y,src.size.width,src.size.height},
+        (HCFrame){target.origin.x,target.origin.y,target.size.width,target.size.height},
+        bounds.origin.x+anchor.x*bounds.size.width,bounds.origin.y+anchor.y*bounds.size.height,&fit)) return;
     if (!record) {
-        record=[RVHomeCanvas new];record.cell=cell;record.parent=host.superview;
-        record.original=host.frame;record.clipped=host.clipsToBounds;
+        record=[RVHomeCanvas new];
         objc_setAssociatedObject(host,&RVHomeCanvasKey,record,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    record.applied=CGAffineTransformMakeScale(fit.scale,fit.scale);
-    CGRect bounds=CGRectMake(0,0,fit.width,fit.height);
-    CGPoint anchor=host.layer.anchorPoint;
-    CGPoint center=CGPointMake(target.origin.x+anchor.x*target.size.width,
-                               target.origin.y+anchor.y*target.size.height);
-    if (!CGAffineTransformEqualToTransform(host.transform,record.applied) ||
-        !CGRectEqualToRect(host.bounds,bounds) || !CGPointEqualToPoint(host.layer.position,center)) {
-        host.bounds=bounds;host.layer.position=center;host.transform=record.applied;s.inlineFits++;
-    }
-    host.clipsToBounds=YES;
-    UIView *player=RVHomeInlinePlayer(host);
-    if (player && player!=host && player.superview==host && CGAffineTransformIsIdentity(player.transform) &&
-        !CGRectEqualToRect(player.frame,host.bounds)) player.frame=host.bounds;
-}
-static void RVHomeInlineLayout(UIView *host) {
-    if (!host || !NSThread.isMainThread) return;
+    CATransform3D t=CATransform3DMakeScale(fit.scale,fit.scale,1);
+    t.m41=fit.dx;t.m42=fit.dy;
+    record.cell=cell;record.applied=t;
+    if (CATransform3DEqualToTransform(now,t)) return;
     [CATransaction begin];[CATransaction setDisableActions:YES];
-    @try { RVHomeFitInline(host); }
-    @catch (NSException *exception) { RVHomeResetInline(host); }
-    @finally { [CATransaction commit]; }
+    host.layer.sublayerTransform=t;
+    [CATransaction commit];s.inlineFits++;
+}
+static void RVHomeQueueInline(UIView *host) {
+    if (!host || !host.window || objc_getAssociatedObject(host,&RVHomeCanvasPending)) return;
+    objc_setAssociatedObject(host,&RVHomeCanvasPending,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weak=host;
+    dispatch_async(dispatch_get_main_queue(),^{
+        UIView *watch=weak;
+        if (!watch) return;
+        @try { RVHomeFitInline(watch); }
+        @catch (NSException *ex) { RVHomeResetInline(watch); }
+        @finally { objc_setAssociatedObject(watch,&RVHomeCanvasPending,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    });
 }
 static NSArray *RVHomeInlineReport(RVHomeState *s) {
     NSMutableArray *rows=[NSMutableArray array];
@@ -115,7 +100,7 @@ static NSArray *RVHomeInlineReport(RVHomeState *s) {
         if (![render isKindOfClass:UIView.class] || ![render isDescendantOfView:player]) render=nil;
         NSMutableDictionary *row=[NSMutableDictionary dictionary];
         row[@"card_width"]=@(cell.bounds.size.width);
-        row[@"scale"]=@(host.transform.a);
+        row[@"scale"]=@(host.layer.sublayerTransform.m11);
         row[@"class"]=NSStringFromClass(host.class);
         UIView *views[]={host.superview,host,player,render};
         NSArray *keys=@[@"node",@"host",@"player",@"render"];
@@ -150,28 +135,26 @@ static NSArray *RVHomeInlineTree(RVHomeState *s) {
     return rows;
 }
 static void RVHomeInstallInline(void) {
-    for (NSString *cls in @[@"YTInlineMutedPlaybackWatchView",@"YTPlayerView"]) {
-        for (NSString *method in @[@"layoutSubviews",@"didMoveToWindow"]) {
-            RVHook(cls,method,@"v@:",NO,^id(IMP original,SEL sel) {
-                return ^(UIView *view) {
-                    ((void(*)(id,SEL))original)(view,sel);
-                    UIView *root=RVHomePlayerHost(view) ? RVHomePlaybackRoot(view) : view;
-                    RVHomeInlineLayout(root);
-                };
-            });
-        }
-        RVHook(cls,@"willMoveToSuperview:",@"v@:@",NO,^id(IMP original,SEL sel) {
-            return ^(UIView *view,UIView *parent) {
-                if (view.superview!=parent) RVHomeResetInline(view);
-                ((void(*)(id,SEL,id))original)(view,sel,parent);
-            };
-        });
-    }
+    NSString *cls=@"YTElementsInlineMutedPlaybackView";
+    RVHook(cls,@"layoutSubviews",@"v@:",NO,^id(IMP original,SEL sel) {
+        return ^(UIView *parent) {
+            ((void(*)(id,SEL))original)(parent,sel);
+            for (UIView *watch in parent.subviews) if (RVHomeWatchHost(watch)) RVHomeQueueInline(watch);
+        };
+    });
+    RVHook(cls,@"setPlayerViewContainer:",@"v@:@",NO,^id(IMP original,SEL sel) {
+        return ^(UIView *parent,UIView *next) {
+            for (UIView *watch in parent.subviews) if (RVHomeWatchHost(watch)) RVHomeResetInline(watch);
+            ((void(*)(id,SEL,id))original)(parent,sel,next);
+            if (RVHomeWatchHost(next)) RVHomeQueueInline(next);
+        };
+    });
     for (NSString *method in @[@"setPlayerView:",@"restoreActivePlayerView:"]) {
         RVHook(@"YTInlineMutedPlaybackWatchView",method,@"v@:@",NO,^id(IMP original,SEL sel) {
             return ^(UIView *watch,UIView *player) {
+                RVHomeResetInline(watch);
                 ((void(*)(id,SEL,id))original)(watch,sel,player);
-                RVHomeInlineLayout(watch);
+                if (player) RVHomeQueueInline(watch);
             };
         });
     }

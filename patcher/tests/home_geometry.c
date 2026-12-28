@@ -81,16 +81,20 @@ int main(void) {
     CHECK(!hcMetadata(136,89,56,90,16,0,1,&row));
     CHECK(!hcMetadata(136,NAN,56,133,16,0,1,&row));
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
-    HCCanvas canvas;
-    CHECK(!hcCanvas(0,0,&canvas) && !hcCanvas(NAN,117,&canvas));
+    HCInlineFit fit;
+    HCFrame src={0,0,440,247.333333333333};
+    CHECK(!hcInlineFit(src,(HCFrame){0,0,NAN,100},0,0,&fit));
     for (int step=0;step<=200;step++) {
         double card=136+fabs(step-100.0)*.72;
-        CHECK(hcCanvas(card,card*.5625,&canvas));
-        CHECK(fabs(canvas.width*canvas.scale-card)<1e-6);
-        CHECK(fabs(canvas.height*canvas.scale-card*.5625)<1e-6);
-        CHECK(fabs(canvas.width-320)<1e-6 && fabs(canvas.height-180)<1e-6);
+        HCFrame dst={0,0,card,card*.5625};
+        CHECK(hcInlineFit(src,dst,220,src.h*.5,&fit));
+        CHECK(fabs(fit.scale*src.w-card)<.01 && fabs(fit.scale*src.h-dst.h)<.1);
+        CHECK(fabs(220-220*fit.scale+fit.dx)<.01 && fabs(src.h*.5*(1-fit.scale)+fit.dy)<.1);
+        CHECK(hcInlineFit(dst,dst,220,100,&fit) && fit.scale==1 && fit.dx==0 && fit.dy==0);
+        CHECK(hcInlineFit((HCFrame){4,5,136,76.5},dst,68,38.25,&fit));
+        CHECK(fabs(68+(4-68)*fit.scale+fit.dx)<.26);
+        CHECK(fabs(38.25+(5-38.25)*fit.scale+fit.dy)<.26);
     }
-    CHECK(hcCanvas(440,247.5,&canvas) && canvas.scale==1);
     CHECK(hcProjectedHeight(440,343.6666667,208,2)==229);
     CHECK(hcProjectedHeight(440,323.6666667,208,2)==229);
     CHECK(hcProjectedHeight(440,367.6666667,208,2)==273);

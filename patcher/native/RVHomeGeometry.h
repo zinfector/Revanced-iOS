@@ -25,13 +25,20 @@ static inline int hcMaxColumns(double width,double minimum) {
 // Phone portrait uses a compact title and avatar rail. Allow 3 tiles
 // starting at 368pt, including the two margins and two inter-item gaps.
 static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
-// Keep the inline controls and video on a single logical canvas. Always
-// derive the scale from the destination, never from last frame's scale.
-typedef struct { double width,height,scale; } HCCanvas;
-static inline int hcCanvas(double width,double height,HCCanvas *out) {
-    if (!out || !isfinite(width) || !isfinite(height) || width<1 || height<1) return 0;
-    double logical=fmax(width,320);
-    *out=(HCCanvas){logical,height*logical/width,width/logical};
+// Project the player's native (untransformed) frame around its parent's
+// layer anchor. The same input always yields the same matrix.
+typedef struct { double scale,dx,dy; } HCInlineFit;
+static inline int hcInlineFit(HCFrame src,HCFrame dst,double ax,double ay,HCInlineFit *out) {
+    if (!out || !isfinite(src.x+src.y+src.w+src.h+dst.x+dst.y+dst.w+dst.h+ax+ay) ||
+        src.w<1 || src.h<1 || dst.w<1 || dst.h<1) return 0;
+    double ratio=fmin(dst.w/src.w,dst.h/src.h);
+    if (ratio<.1 || ratio>5) return 0;
+    if (fabs(src.w-dst.w)<.5 && fabs(src.h-dst.h)<.5) ratio=1;
+    out->scale=ratio;
+    out->dx=dst.x+dst.w*.5-ax-ratio*(src.x+src.w*.5-ax);
+    out->dy=dst.y+dst.h*.5-ay-ratio*(src.y+src.h*.5-ay);
+    if (fabs(out->dx)<.25) out->dx=0;
+    if (fabs(out->dy)<.25) out->dy=0;
     return 1;
 }
 // 21.39.4's regular compact video rail is 112pt, typically 96pt
