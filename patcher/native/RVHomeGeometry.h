@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+#ifndef RV_HOME_GEOMETRY_H
+#define RV_HOME_GEOMETRY_H
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// All dimensions are in points. Only positively identified video cards
+// may share a row. Unknown content is always HCFull.
+typedef enum { HCFull, HCVideo, HCSpacer, HCPlaceholder } HCRole;
+typedef struct { HCRole role; double height; } HCItem;
+typedef struct { double x,y,w,h; } HCFrame;
+
+static inline double hcWidth(double width,int columns) {
+    if (!isfinite(width) || width<=0 || columns<1 || columns>3) return 0;
+    if (columns==1) return width;
+    // One 8pt gutter on each side and between neighboring cards.
+    double usable=width-8*(columns+1);
+    return usable>0 ? usable/columns : 0;
+}
+static inline int hcMaxColumns(double width,double minimum) {
+    if (!isfinite(minimum) || minimum<=0) return 1;
+    return hcWidth(width,3)>=minimum ? 3 : hcWidth(width,2)>=minimum ? 2 : 1;
+}
+static inline int hcSnap(int current,int maximum,double scale,int ended) {
+    if (!ended || !isfinite(scale) || scale<=0 || current<1 || current>3 ||
+        maximum<1 || maximum>3) return current;
+    if (scale<=0.82 && current<maximum) return current+1;
+    if (scale>=1.22 && current>1) return current-1;
+    return current;
+}
+
+// Measure each item at its destination width before planning. The output
+// is indexed in source order, never sorted by y. Discard it on failure.
+// One column belongs to the original native layout.
+static inline int hcPlan(const HCItem *items,size_t count,double width,int columns,
+                         HCFrame *output,double *height) {
+    const double card=hcWidth(width,columns);
+    if (!items || !count || count>SIZE_MAX/sizeof(HCFrame) || !output || !height ||
+        columns<2 || card<=0) return 0;
+    for (size_t k=0;k<count;k++) {
+        if ((unsigned)items[k].role>HCPlaceholder ||
+            !isfinite(items[k].height) || items[k].height<=0) return 0;
+    }
+    double y=0;
+    size_t i=0;
+    while (i<count) {
+        if (items[i].role!=HCVideo) {
+            double h=items[i].role==HCPlaceholder ? 1 : items[i].height;
+            if (!isfinite(y+h) || y+h<=y) return 0;
+            output[i++]=(HCFrame){0,y,width,h};
+            y+=h;
+            continue;
+        }
+        // Spacers follow their preceding tile, so two 8pt strips consume
+        // one band. Empty ad placeholders never take a column or end a row.
+        const size_t first=i;
+        int used=0;
+        double x=0,bottom=y,tallest=y,rowEnd=y;
+        while (i<count && items[i].role!=HCFull) {
+            HCRole role=items[i].role;
+            if (role==HCVideo) {
+                if (used==columns) break;
+                x=8+used*(card+8);
+                if (used && x<8+(used-1)*(card+8)+card) return 0;
+                if (!isfinite(x+card) || x+card>width) return 0;
+                used++;
+                bottom=y;
+            }
+            if (role!=HCPlaceholder) {
+                double h=items[i].height;
+                if (!isfinite(bottom+h) || bottom+h<=bottom) return 0;
+                output[i]=(HCFrame){x,bottom,card,h};
+                bottom+=h;
+                if (role==HCVideo && bottom>tallest) tallest=bottom;
+                if (bottom>rowEnd) rowEnd=bottom;
+            }
+            i++;
+        }
+        y=rowEnd;
+        for (size_t k=first;k<i;k++) {
+            if (items[k].role!=HCPlaceholder) continue;
+            if (y+1<=y) return 0;
+            output[k]=(HCFrame){0,y,width,1};
+            y+=1;
+        }
+        if (i<count && y<tallest+8) y=tallest+8;
+    }
+    if (!isfinite(y)) return 0;
+    *height=y;
+    return 1;
+}
+
+// Focus is viewport-relative. Restore only the same entry in the same
+// feed generation, after remeasurement and content-size publication.
+static inline double hcOffset(HCFrame before,HCFrame after,double oldOffset,double focusY,
+                              double minOffset,double maxOffset) {
+    if (!isfinite(minOffset)) return isfinite(oldOffset) ? oldOffset : 0;
+    if (!isfinite(maxOffset) || maxOffset<=minOffset) return minOffset;
+    if (!isfinite(oldOffset)) return minOffset;
+    double offset=oldOffset;
+    if (isfinite(focusY) && isfinite(before.y) && isfinite(after.y) &&
+        isfinite(before.h) && before.h>0 && isfinite(after.h) && after.h>0) {
+        double fraction=(oldOffset+focusY-before.y)/before.h;
+        double target=after.y+after.h*fmin(1,fmax(0,fraction))-focusY;
+        if (isfinite(fraction) && isfinite(target)) offset=target;
+    }
+    return fmax(minOffset,fmin(maxOffset,offset));
+}
+#endif

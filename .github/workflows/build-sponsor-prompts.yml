@@ -1,8 +1,8 @@
-name: Check comment preview navigation with Xcode
+name: Check Home column navigation with Xcode
 
 on:
   push:
-    branches: [fix/comment-preview-0.3.72]
+    branches: [fix/home-columns-0.3.72]
 
 permissions:
   contents: read
@@ -27,6 +27,10 @@ jobs:
         run: python build.py
       - name: Test Home feed hooks on macOS
         run: python -m unittest discover -s tests -p test_feed_ads.py -v
+      - name: Test Home pinch thresholds and cross-section geometry
+        run: |
+          xcrun clang -Wall -Wextra -Werror -O2 tests/home_geometry.c -o build/home_geometry
+          build/home_geometry
       - name: Test playback speed preset on macOS
         run: python -m unittest discover -s tests -p 'test_speed*.py' -v
       - name: Test SponsorBlock marker geometry and swipe gestures with Apple Clang
@@ -49,7 +53,7 @@ jobs:
               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip(),
               'clang': subprocess.check_output(['xcrun', '--sdk', 'iphoneos', 'clang', '--version'], text=True).strip(),
               'tests_run': True,
-              'test_scope': 'Comment preview matching, SponsorBlock marker geometry and swipe thresholds, Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
+              'test_scope': 'Home column geometry and pinch thresholds, comment preview matching, SponsorBlock marker geometry and swipe thresholds, Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
           }
           Path('build/cloud-build.json').write_text(json.dumps(provenance, indent=2)+'\n')
           PY

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+#include "../native/RVHomeGeometry.h"
+#include <float.h>
+#include <stdio.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"Home geometry failed at line %d\n",__LINE__); return 1; } } while (0)
+#define COUNT(a) (sizeof(a)/sizeof((a)[0]))
+
+static int separated(HCFrame a,HCFrame b) {
+    return a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y;
+}
+int main(void) {
+    CHECK(hcMaxColumns(383.99,180)==1 && hcMaxColumns(384,180)==2);
+    CHECK(hcMaxColumns(440,180)==2 && hcMaxColumns(572,180)==3);
+    CHECK(hcMaxColumns(NAN,180)==1 && hcMaxColumns(440,0)==1);
+    CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
+    CHECK(hcWidth(440,4)==0 && hcWidth(24,2)==0 && hcWidth(INFINITY,2)==0);
+    CHECK(hcSnap(1,2,.82,1)==2 && hcSnap(1,2,.83,1)==1);
+    CHECK(hcSnap(2,2,1.22,1)==1 && hcSnap(2,2,1.21,1)==2);
+    CHECK(hcSnap(1,3,.2,1)==2 && hcSnap(3,3,4,1)==2);
+    CHECK(hcSnap(1,2,.7,0)==1 && hcSnap(2,2,.7,1)==2);
+    CHECK(hcSnap(1,2,0,1)==1 && hcSnap(2,3,NAN,1)==2);
+
+    HCItem mixed[]={{HCFull,60},{HCSpacer,8},{HCVideo,180},{HCSpacer,8},
+                    {HCPlaceholder,333},{HCVideo,195},{HCSpacer,8},
+                    {HCVideo,200},{HCFull,70},{HCVideo,120}};
+    HCFrame out[COUNT(mixed)];
+    double height=0;
+    CHECK(hcPlan(mixed,COUNT(mixed),440,2,out,&height));
+    CHECK(out[0].w==440 && out[1].w==440);
+    CHECK(out[2].x==8 && out[2].y==68 && out[2].w==208);
+    CHECK(out[5].x==224 && out[5].y==68 && out[5].w==208);
+    CHECK(out[3].x==8 && out[3].y==248 && out[3].w==208);
+    CHECK(out[6].x==224 && out[6].y==263);
+    CHECK(out[4].x==0 && out[4].h==1 && out[4].w==440 && out[4].y==271);
+    CHECK(out[7].x==8 && out[7].y==272);
+    CHECK(out[8].x==0 && out[8].w==440 && out[8].y==480);
+    CHECK(out[9].x==8 && out[9].y==550 && height==670);
+
+    // Every six-item sequence of cards, full-width rows, strips and placeholders.
+    HCItem sequence[6];
+    for (unsigned mask=0;mask<4096;mask++) {
+        for (unsigned i=0;i<6;i++) {
+            HCRole role=(HCRole)((mask>>(2*i))&3u);
+            sequence[i]=(HCItem){role,role==HCSpacer ? 8 : 130+i*17.25};
+        }
+        for (int columns=2;columns<=3;columns++) {
+            double width=columns==2 ? 439.5 : 768;
+            CHECK(hcPlan(sequence,6,width,columns,out,&height));
+            double bottom=0;
+            for (size_t i=0;i<6;i++) {
+                HCFrame a=out[i];
+                CHECK(a.x>=0 && a.y>=0 && a.w>0 && a.x+a.w<=width && a.y+a.h<=height);
+                CHECK(a.h==(sequence[i].role==HCPlaceholder ? 1 : sequence[i].height));
+                if (sequence[i].role==HCFull || sequence[i].role==HCPlaceholder) CHECK(a.w==width);
+                if (sequence[i].role==HCVideo) CHECK(a.w==hcWidth(width,columns));
+                for (size_t j=0;j<i;j++) CHECK(separated(a,out[j]));
+                if (a.y+a.h>bottom) bottom=a.y+a.h;
+            }
+            CHECK(bottom==height);
+        }
+    }
+
+    HCFrame before={0,400,440,300},after={8,200,208,180};
+    double next=hcOffset(before,after,450,100,-12,700);
+    CHECK(next==190 && hcOffset(after,before,next,100,-12,900)==450);
+    CHECK(hcOffset(before,after,450,100,-12,100)==100);
+    CHECK(hcOffset(before,after,450,100,-12,-30)==-12);
+    CHECK(hcOffset(before,after,0,320,-12,300)==-12);
+    before.h=0;
+    CHECK(hcOffset(before,after,450,100,-12,700)==450);
+    CHECK(hcOffset(before,after,NAN,100,-12,700)==-12);
+    CHECK(!hcPlan(mixed,2,440,1,out,&height) && !hcPlan(mixed,2,440,4,out,&height));
+    CHECK(!hcPlan(mixed,2,0,2,out,&height) && !hcPlan(mixed,2,NAN,2,out,&height));
+    CHECK(!hcPlan(NULL,2,440,2,out,&height) && !hcPlan(mixed,0,440,2,out,&height));
+    CHECK(!hcPlan(mixed,1,440,2,NULL,&height) && !hcPlan(mixed,1,440,2,out,NULL));
+    mixed[0].height=-1;
+    CHECK(!hcPlan(mixed,2,440,2,out,&height));
+    mixed[0].height=NAN;
+    CHECK(!hcPlan(mixed,2,440,2,out,&height));
+    mixed[0]=(HCItem){(HCRole)99,100};
+    CHECK(!hcPlan(mixed,2,440,2,out,&height));
+    mixed[0]=(HCItem){HCVideo,DBL_MAX};
+    mixed[1]=(HCItem){HCSpacer,DBL_MAX};
+    CHECK(!hcPlan(mixed,2,440,2,out,&height));
+    puts("Home geometry passed (8192 layout cases, snapping, anchor restoration, bounds)");
+    return 0;
+}

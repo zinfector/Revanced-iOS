@@ -17,6 +17,7 @@ static NSDictionary *RVHomeLayoutReport(void) {
     NSArray *sections=RVObject(owner,"sectionControllers");
     if (![sections isKindOfClass:NSArray.class]) sections=@[];
     NSArray *visible=view.indexPathsForVisibleItems;
+    RVHomeState *grid=RVHomeGet(view);
     NSInteger count=view.numberOfSections;
     NSMutableArray *items=[NSMutableArray array];
     NSIndexPath *firstVisible=[visible sortedArrayUsingSelector:@selector(compare:)].firstObject;
@@ -30,6 +31,8 @@ static NSDictionary *RVHomeLayoutReport(void) {
             NSMutableDictionary *row=[@{@"section":@(s),@"item":@(i),@"placeholder":@(RVAdPlaceholderAt(controller,i)),
                 @"visible":@([visible containsObject:path]),@"has_layout":@(attr!=nil)} mutableCopy];
             if (attr) {
+                row[@"left"]=RVHomeMetric(attr.frame.origin.x);
+                row[@"grid_role"]=grid.measure.roles[path] ?: @0;
                 row[@"top"]=RVHomeMetric(attr.frame.origin.y);
                 row[@"height"]=RVHomeMetric(attr.frame.size.height);
                 row[@"width"]=RVHomeMetric(attr.frame.size.width);
@@ -39,6 +42,9 @@ static NSDictionary *RVHomeLayoutReport(void) {
         }
     }
     return @{@"status":@"sampled",@"generation":@(state.generation),@"section_count":@(count),
+        @"column_navigation":@{@"hooks":@(RVHomeHooksReady),@"attached":@(grid!=nil),
+            @"stage":grid.stage ?: @"inactive",@"columns":@(RVHomeColumns(view)),@"maximum":@(RVHomeMaxColumns(view)),
+            @"requests":@(grid.requests),@"videos":@(grid.measure.videos),@"paired":@(grid.plan.pairs)},
         @"model_sections":@(sections.count),@"collection":NSStringFromClass(view.class),
         @"layout":NSStringFromClass(view.collectionViewLayout.class) ?: @"none",
         @"offset_y":RVHomeMetric(view.contentOffset.y),@"content_height":RVHomeMetric(view.contentSize.height),
