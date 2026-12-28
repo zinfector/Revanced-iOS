@@ -89,6 +89,7 @@ static char RVHomeCaptionKey;
 @property(nonatomic) BOOL measured;
 @property(nonatomic,strong) UIFont *nativeTitle,*nativeChannel;
 @property(nonatomic) BOOL startsNative,endsNative;
+@property(nonatomic) BOOL hasTypography,nativeTypography;
 @end
 @implementation RVHomeCaption @end
 
@@ -263,10 +264,16 @@ static void RVHomeLayoutCaption(RVHomeCaption *v,HCFrame f,CGFloat p) {
     RVHomeMetrics a=v.start,b=v.end;
     CGFloat font=a.font+(b.font-a.font)*p,small=a.secondary+(b.secondary-a.secondary)*p;
     BOOL native=p<.5 ? v.startsNative : v.endsNative;
-    v.title.font=native ? [v.nativeTitle fontWithSize:font] : [UIFont systemFontOfSize:font weight:UIFontWeightSemibold];
-    v.channel.font=native ? [v.nativeChannel fontWithSize:small] : [UIFont systemFontOfSize:small];
-    v.title.numberOfLines=MAX(1,lround(a.lines+(b.lines-a.lines)*p));
-    v.channel.numberOfLines=MAX(1,lround(a.channelLines+(b.channelLines-a.channelLines)*p));
+    BOOL changed=!v.hasTypography || native!=v.nativeTypography;
+    if (changed || v.title.font.pointSize!=font)
+        v.title.font=native ? [v.nativeTitle fontWithSize:font] : [UIFont systemFontOfSize:font weight:UIFontWeightSemibold];
+    if (changed || v.channel.font.pointSize!=small)
+        v.channel.font=native ? [v.nativeChannel fontWithSize:small] : [UIFont systemFontOfSize:small];
+    v.nativeTypography=native;v.hasTypography=YES;
+    NSInteger lines=MAX(1,lround(a.lines+(b.lines-a.lines)*p));
+    NSInteger channelLines=MAX(1,lround(a.channelLines+(b.channelLines-a.channelLines)*p));
+    if (v.title.numberOfLines!=lines) v.title.numberOfLines=lines;
+    if (v.channel.numberOfLines!=channelLines) v.channel.numberOfLines=channelLines;
     HCFrame title=hcTween(a.title,b.title,p),channel=hcTween(a.channel,b.channel,p);
     // Keep the first line top-aligned when a label wraps at a new width.
     if (p>0 && p<1) {

@@ -36,6 +36,25 @@ int main(void) {
     CHECK(hcTravel(100,101,1,3)==0 && hcTravel(100,99,3,3)==0);
     CHECK(hcTravel(100,71,1,3)==-.5 && hcTravel(100,129,2,3)==.5);
     CHECK(hcTravel(0,50,1,3)==0 && hcTravel(100,NAN,2,3)==0);
+    CHECK(hcRelease(2,3,-.50,0,1)==3 && hcRelease(2,3,.50,0,1)==1);
+    CHECK(hcRelease(2,3,.49,0,0)==2 && hcRelease(2,3,-.49,0,0)==2);
+    CHECK(hcRelease(2,3,-.18,-5,.02)==3 && hcRelease(2,3,.18,5,.02)==1);
+    CHECK(hcRelease(2,3,.18,5,.12)==2 && hcRelease(2,3,-.18,5,.02)==2);
+    CHECK(hcRelease(2,3,.06,20,.01)==2 && hcRelease(2,3,-.21,-1,.01)==2);
+    CHECK(hcRelease(1,3,.9,10,.01)==1 && hcRelease(3,3,-.9,-10,.01)==3);
+    CHECK(hcRelease(2,2,-.9,-10,.01)==2 && hcRelease(2,3,NAN,10,.01)==2);
+    for (int finish=0;finish<=1;finish++) for (int i=1;i<100;i++) {
+        double start=i*.01;
+        for (int velocity=-12;velocity<=12;velocity++) {
+            double last=start;
+            for (int ms=0;ms<=200;ms+=5) {
+                double p=hcSettle(start,finish,velocity,.18,ms*.001);
+                CHECK(p>=0 && p<=1 && (finish ? p>=last : p<=last));
+                last=p;
+            }
+            CHECK(last==finish);
+        }
+    }
     for (int sign=-1;sign<=1;sign+=2) for (int hz=60;hz<=120;hz+=60) {
         double progress=0;
         int active=0;

@@ -93,17 +93,46 @@ static inline int hcMetadata(double width,double titleY,double channelX,double c
 }
 // Signed progress from the change in two-finger distance. Give a close
 // pinch enough travel for multiple visible frames, even at high velocity.
+static inline double hcTravelDistance(double start,int inward) {
+    double full=fmin(108,fmax(58,start*.36));
+    return inward ? fmin(full,start*.72) : full;
+}
 static inline double hcTravel(double start,double span,int current,int maximum) {
     if (!isfinite(start) || !isfinite(span) || start<=0 || span<0 ||
         current<1 || current>maximum || (span<start && current==maximum) ||
         (span>start && current==1)) return 0;
-    double full=fmin(108,fmax(58,start*.36));
-    if (span<start) full=fmin(full,start*.72);
+    double full=hcTravelDistance(start,span<start);
     return fmax(-1,fmin(1,(span-start)/full));
 }
 static inline double hcFollow(double previous,double goal,double dt) {
-    double limit=fmin(.16,fmax(.045,dt/.115));
-    return previous+fmax(-limit,fmin(limit,goal-previous));
+    // Filter touch noise in seconds, including on variable-refresh displays.
+    double delta=goal-previous;
+    if (fabs(delta)<.0008) return goal;
+    dt=fmin(1./30,fmax(1./240,dt));
+    double limit=fmin(.18,dt/.105);
+    return previous+fmax(-limit,fmin(limit,-expm1(-dt/.021)*delta));
+}
+// Velocity is in grid steps per second. Only project a recent flick in
+// the direction of travel, never a held pinch or a reversing movement.
+static inline int hcRelease(int current,int maximum,double travel,double speed,double age) {
+    if (current<1 || current>maximum || maximum>3 || !isfinite(travel)) return current;
+    double amount=fabs(travel);
+    if (amount<.12) return current;
+    if (isfinite(speed) && age>=0 && age<=.09 && speed*travel>0 && fabs(speed)>=2.25)
+        amount+=fmin(.39,.09*fabs(speed));
+    if (amount<.5) return current;
+    if (travel<0 && current<maximum) return current+1;
+    if (travel>0 && current>1) return current-1;
+    return current;
+}
+// Monotone cubic with the current presentation speed at release and
+// zero terminal speed. Limit the tangent to prevent overshoot.
+static inline double hcSettle(double start,double end,double velocity,double duration,double elapsed) {
+    if (elapsed>=duration || start==end) return end;
+    if (elapsed<=0) return start;
+    double t=elapsed/duration,remaining=1-t;
+    double tangent=fmin(3,fmax(0,velocity*duration/(end-start)));
+    return start+(end-start)*(t*t*(3-2*t)+tangent*t*remaining*remaining);
 }
 static inline double hcPreviewScale(double progress) {
     return 1+progress*(progress<0 ? (1-.82) : (1.22-1));

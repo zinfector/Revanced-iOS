@@ -92,6 +92,9 @@ static void RVHomeFinishMotion(RVHomeState *s) {
         } else {
             dx=(motion.focus.x-center.x)*.28;dy=(motion.focus.y-center.y)*.28;
         }
+        // A completed preview already presented these cells. Crossfading
+        // them a second time produces a visible pulse on a matched endpoint.
+        if (motion.predicted && old && fabs(dx)<1 && fabs(dy)<1) continue;
         CABasicAnimation *position=[CABasicAnimation animationWithKeyPath:@"position"];
         position.additive=YES;position.fromValue=[NSValue valueWithCGPoint:CGPointMake(dx,dy)];
         position.toValue=[NSValue valueWithCGPoint:CGPointZero];

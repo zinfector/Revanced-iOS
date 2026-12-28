@@ -52,6 +52,9 @@
 @property(nonatomic) NSUInteger anchoredOverlays,measuredTargets;
 @property(nonatomic) NSUInteger trackedFrames,presentedSteps;
 @property(nonatomic) NSUInteger advancingSteps,returningSteps;
+@property(nonatomic) NSUInteger flicks,completedSnaps,expiredSnaps;
+@property(nonatomic) CGFloat releaseTravel,releaseVelocity;
+@property(nonatomic) int snapTarget;
 @property(nonatomic) CGFloat displayedWidth;
 @property(nonatomic,strong) NSMapTable *captionMetrics;
 @property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
@@ -138,7 +141,8 @@ static RVHomeMeasure *RVHomeMeasureList(RVHomeState *state,int columns) {
     result.columns=columns;result.width=RVHomeWidth(list);result.roles=roles;result.videos=videos;
     return result;
 }
-static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point);
+static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point);
+static void RVHomeRestore(RVHomeState *state,NSString *reason);
 static void RVHomeVerify(RVHomeState *state);
 static NSIndexPath *RVHomeAnchor(UICollectionView *list,CGPoint point);
 #include "RVHomeLayout.inc"
@@ -302,6 +306,7 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
                 [list layoutIfNeeded];RVHomeStyleCards(s);
             }];
             RVHomeFinishMotion(s);
+            s.completedSnaps++;
             // Measurement and scroll correction are finished. The remaining
             // decorative animation must never gate the next touch sequence.
             s.changing=NO;
@@ -309,27 +314,6 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,315*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 if (serial==s.serial) RVHomeStyleCards(s);
             });
-        });
-    }
-}
-static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point) {
-    RVHomeState *state=RVHomeGet(list);
-    if (!state || state.owner!=owner || state.changing || state.dirty) return;
-    NSUInteger request=++state.requests,generation=RVHomeGeneration(owner);
-    // UIKit can end the pinch before the second finger lifts. Wait briefly
-    // for the native pan to settle and discard the request if scrolling wins.
-    CGFloat y=list.contentOffset.y;
-    __block BOOL consumed=NO;
-    for (NSNumber *ms in @[@45,@120,@245]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ms.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            if (consumed || state!=RVHomeGet(list) || request!=state.requests || state.changing || state.dirty ||
-                generation!=RVHomeGeneration(owner)) return;
-            if (fabs(y-list.contentOffset.y)>40) { consumed=YES;state.stage=@"scroll_won";return; }
-            if (state.preview.finishing && state.preview.fraction<1 && ms.intValue<245) return;
-            if ((list.tracking || list.dragging || RVHomeUpdating(list)) && ms.intValue<245) return;
-            consumed=YES;
-            @try { RVHomeCommit(state,columns,point); }
-            @catch (NSException *ex) { RVHomeRestore(state,@"transition_unavailable"); }
         });
     }
 }

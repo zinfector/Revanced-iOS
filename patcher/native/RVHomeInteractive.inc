@@ -14,10 +14,19 @@
 @property(nonatomic,weak) RVHomeState *owner;
 @property(nonatomic,weak) CADisplayLink *returnLink;
 @property(nonatomic) CFTimeInterval began;
-@property(nonatomic) CGFloat initial;
+@property(nonatomic) CGFloat initial,velocity,duration;
+@property(nonatomic) CFTimeInterval lastMotion;
 @property(nonatomic) BOOL finishing;
 - (void)settleFrame:(CADisplayLink *)link;
 @end
+
+static void RVHomeStartFrames(CADisplayLink *link,UICollectionView *list) {
+    if (@available(iOS 15.0,*)) {
+        NSInteger hz=list.window.screen.maximumFramesPerSecond;
+        if (hz>60) link.preferredFrameRateRange=CAFrameRateRangeMake(60,hz,hz);
+    }
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
 
 static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
     RVHomePreview *preview=s.preview;
@@ -223,8 +232,10 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
             CGFloat ratio=hcMediaTransform(base,f,&dx,&dy);
             CATransform3D t=CATransform3DMakeScale(ratio,ratio,1);
             t.m41=dx;t.m42=dy;
-            [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
-            [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
+            if (!objc_getAssociatedObject(cell.layer,&RVHomeTransformKey)) {
+                [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
+                [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
+            }
             RVHomeDrive(cell.layer,t);
         }
         s.mountedVideos=mounted;
@@ -238,35 +249,38 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
     RVHomeState *state=self.owner;
     UICollectionView *list=state.list;
     if (state.preview!=self) { [link invalidate];return; }
-    CGFloat left=MAX(0,1-(link.targetTimestamp-self.began)/(self.finishing ? .098 : .18));
-    if ((!self.finishing && left<=0) || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
+    CGFloat elapsed=link.targetTimestamp-self.began;
+    if ((!self.finishing && elapsed>=self.duration) || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
         self.generation!=RVHomeGeneration(state.owner)) {
         RVHomeEndPreview(state,NO);return;
     }
-    CGFloat p=self.finishing ? 1-(1-self.initial)*left*left : self.initial*left*left;
+    CGFloat p=hcSettle(self.initial,self.finishing ? 1 : 0,self.velocity,self.duration,elapsed);
     RVHomePreviewScale(list,hcPreviewScale(self.destination>RVHomeColumns(list) ? -p : p),CGPointZero);
-    if (left<=0) { [link invalidate];self.returnLink=nil;self.finishing=NO; }
+    if (elapsed>=self.duration) { [link invalidate];self.returnLink=nil;self.finishing=NO; }
 }
 @end
 static void RVHomeSettle(RVHomeState *s,BOOL finish) {
     RVHomePreview *p=s.preview;
-    if (!p || p.returnLink) return;
+    if (!p) return;
+    if (p.returnLink) {
+        if (p.finishing==finish) return;
+        [p.returnLink invalidate];p.returnLink=nil;
+        p.velocity=0;
+    }
     if (UIAccessibilityIsReduceMotionEnabled() || !s.list.window || s.dirty || s.changing ||
         RVHomeUpdating(s.list) || p.generation!=RVHomeGeneration(s.owner)) {
         RVHomeEndPreview(s,NO);return;
     }
     p.owner=s;p.initial=p.fraction;p.began=CACurrentMediaTime();p.finishing=finish;
+    if (p.began-p.lastMotion>.055) p.velocity=0;
+    p.duration=.085+.105*sqrt(finish ? 1-p.initial : p.initial);
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:p selector:@selector(settleFrame:)];
     p.returnLink=link;
-    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    RVHomeStartFrames(link,s.list);
 }
 static void RVHomeGestureEnded(UICollectionView *list,BOOL commit) {
     RVHomeState *s=RVHomeGet(list);RVHomePreview *p=s.preview;
     if (!p) return;
     if (!commit) { RVHomeSettle(s,NO);return; }
     if (p.fraction<1) RVHomeSettle(s,YES);
-    // Give an accepted snap time to take over the current presentation.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if (s.preview==p) RVHomeSettle(s,NO);
-    });
 }
