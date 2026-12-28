@@ -12,12 +12,27 @@ static char RVHomeOverlaysKey;
 @implementation RVHomeOverlay @end
 static HCFrame RVHomeRect(CGRect r) { return (HCFrame){r.origin.x,r.origin.y,r.size.width,r.size.height}; }
 static CGRect RVHomeCGRect(HCFrame f) { return CGRectMake(f.x,f.y,f.w,f.h); }
-static void RVHomeHold(CALayer *layer,CATransform3D t,NSString *key) {
-    NSValue *value=[NSValue valueWithCATransform3D:t];
-    CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"transform"];
-    hold.fromValue=value;hold.toValue=value;hold.duration=1;hold.speed=0;
-    hold.fillMode=kCAFillModeBoth;hold.removedOnCompletion=NO;
-    [layer addAnimation:hold forKey:key];
+// Write the transform directly with implicit animations disabled. A paused
+// animation can be coalesced or discarded without ever reaching the display.
+static char RVHomeTransformKey;
+@interface RVHomeTransform : NSObject
+@property(nonatomic) CATransform3D original,applied;
+@end
+@implementation RVHomeTransform @end
+static void RVHomeDrive(CALayer *layer,CATransform3D t) {
+    RVHomeTransform *record=objc_getAssociatedObject(layer,&RVHomeTransformKey);
+    if (!record) {
+        record=[RVHomeTransform new];record.original=layer.transform;
+        objc_setAssociatedObject(layer,&RVHomeTransformKey,record,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    record.applied=t;
+    if (!CATransform3DEqualToTransform(layer.transform,t)) layer.transform=t;
+}
+static void RVHomeResetTransform(CALayer *layer) {
+    RVHomeTransform *record=objc_getAssociatedObject(layer,&RVHomeTransformKey);
+    if (!record) return;
+    if (CATransform3DEqualToTransform(layer.transform,record.applied)) layer.transform=record.original;
+    objc_setAssociatedObject(layer,&RVHomeTransformKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static NSArray *RVHomeFindOverlays(UICollectionViewCell *cell) {
     CALayer *root=cell.layer;
@@ -47,11 +62,11 @@ static NSUInteger RVHomeAnchorOverlays(UICollectionViewCell *cell,CGFloat width,
     NSUInteger count=0;
     for (RVHomeOverlay *overlay in overlays) {
         CALayer *p=overlay.layer;
-        if (!p || !RVHomeDescends(p,cell.layer) || !CATransform3DIsIdentity(p.transform)) continue;
+        if (!p || !RVHomeDescends(p,cell.layer)) continue;
         HCFrame t=hcOverlayTransform(width,dest,overlay.rect,overlay.kind,p.anchorPoint.x,p.anchorPoint.y);
         CATransform3D transform=CATransform3DMakeScale(t.w,t.h,1);
         transform.m41=t.x;transform.m42=t.y;
-        RVHomeHold(p,transform,@"RVPort.Home.anchor");count++;
+        RVHomeDrive(p,transform);count++;
     }
     return count;
 }
@@ -75,8 +90,11 @@ static char RVHomeCaptionKey;
 @implementation RVHomeCaption @end
 
 static void RVHomeReleaseCaption(UICollectionViewCell *cell) {
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    RVHomeResetTransform(cell.layer);
     for (RVHomeOverlay *overlay in objc_getAssociatedObject(cell,&RVHomeOverlaysKey))
-        [overlay.layer removeAnimationForKey:@"RVPort.Home.anchor"];
+        RVHomeResetTransform(overlay.layer);
+    [CATransaction commit];
     objc_setAssociatedObject(cell,&RVHomeOverlaysKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     RVHomeCaption *v=objc_getAssociatedObject(cell,&RVHomeCaptionKey);
     if (!v) return;

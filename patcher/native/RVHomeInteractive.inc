@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// A gesture only changes presentation. Reflow the visible paths once per
-// direction, then interpolate on each scale update without remeasuring.
+// Keep collection layout attributes intact. Temporarily drive the mounted
+// layers during the gesture and restore them before native measurement.
 @interface RVHomePreview : NSObject
 @property(nonatomic,strong) NSArray<NSIndexPath *> *paths;
 @property(nonatomic,strong) NSData *from,*to,*roles;
@@ -25,7 +25,6 @@ static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
         CALayer *shown=layer.presentationLayer;
         CATransform3D start=shown ? shown.transform : layer.transform;
         RVHomeReleaseCaption(cell);
-        [layer removeAnimationForKey:@"RVPort.Home.pinch"];
         if (!springBack || !cell.window || UIAccessibilityIsReduceMotionEnabled()) continue;
         CABasicAnimation *back=[CABasicAnimation animationWithKeyPath:@"transform"];
         // The title becomes native again here. Only translate its return,
@@ -130,7 +129,8 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
             CATransform3D t=CATransform3DMakeScale(ratio,ratio,1);
             t.m41=dx;t.m42=dy;
             [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
-            RVHomeHold(cell.layer,t,@"RVPort.Home.pinch");
+            [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
+            RVHomeDrive(cell.layer,t);
         }
         s.liveLabels=live;s.anchoredOverlays=anchors;s.measuredTargets=measured;
         s.previewSteps++;

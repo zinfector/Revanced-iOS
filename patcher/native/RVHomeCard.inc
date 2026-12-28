@@ -193,7 +193,6 @@ static void RVHomeInstallCardLayout(void) {
                 RVHomeUnstyle(cell);[CATransaction commit];
             }
             [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
-            [cell.layer removeAnimationForKey:@"RVPort.Home.pinch"];
             [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
             ((void(*)(id,SEL))original)(cell,sel);
         };
