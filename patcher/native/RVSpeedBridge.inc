@@ -57,6 +57,7 @@ static void RVInstallSpeedBridge(void) {
         BOOL selection=[name hasPrefix:@"setPlaybackRate"];
         RVHook(@"YTPlayerBlockImpl",name,@"@@:@^@",NO,^id(IMP original,SEL sel) {
             return ^id(id block,id args,NSError **error) {
+                if ([name isEqual:@"getPlaybackRate:error:"]) RVSpeedPresetRead();
                 if (!NSThread.isMainThread) {
                     atomic_fetch_add(selection ? &RVSpeedBridgeOffMainSets : &RVSpeedBridgeOffMainGets,1);
                     return ((id(*)(id,SEL,id,NSError **))original)(block,sel,args,error);

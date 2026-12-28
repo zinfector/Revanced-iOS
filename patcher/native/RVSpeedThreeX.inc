@@ -159,7 +159,9 @@ static id RVSpeedThreeXWatchNext(id response) {
     id copy=[response copy];RVSetObject(copy,"setPlayerOverlays:",regular);return copy;
 }
 static NSDictionary *RVSpeedThreeXReport(void) {
-    return @{@"revision":@"native-three-x-route-2",@"enabled":@(RVEnabled(@"custom_speed_menu")),@"target_rate":@3,
+    return @{@"revision":@"native-three-x-route-3",@"enabled":@(RVEnabled(@"custom_speed_menu")),@"target_rate":@3,
+        @"preset_reads":@(RVSpeedPresetReads),@"preset_mounts":@(RVSpeedPresetMatches),@"preset_taps":@(RVSpeedPresetTaps),
+        @"preset_nodes":@(RVSpeedPresetNodes.count),@"preset_attached":@(RVSpeedPresetControl.window!=nil),
         @"configured_maximum_percent":@300,@"configs_rewritten":@(atomic_load(&RVSpeedThreeXConfigs)),
         @"options_rewritten":@(atomic_load(&RVSpeedThreeXOptions)),@"sheets_rewritten":@(atomic_load(&RVSpeedThreeXSheets)),
         @"serialized_inputs_rewritten":@(atomic_load(&RVSpeedThreeXSerializations)),

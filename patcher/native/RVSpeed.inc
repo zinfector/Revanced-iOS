@@ -57,6 +57,10 @@ static BOOL RVSpeedCurrent(id player,NSString *video) {
         [RVObject(core,"contentVideoID") isEqual:video] && core==RVCurrentPlayback && player==RVCurrentPlayer;
 }
 #include "RVSpeedDiagnostics.inc"
+#include "RVSpeedPresetRow.inc"
+static void RVSpeedChoose(id player,float rate,id model,NSString *source);
+static BOOL RVSpeedThreeXEnabled(void);
+#include "RVSpeedPreset.inc"
 #include "RVSpeedThreeX.inc"
 #include "RVSpeedContext.inc"
 static id RVSpeedOwnerPlayer(id manager) {
@@ -87,6 +91,7 @@ static void RVSpeedQueue(id player,RVSpeedState *state) {
         if (!current || pending!=state || state.epoch!=epoch || ![state.video isEqual:video]) {
             RVSpeedCheckpoint(@"intent_cancelled",current,@{@"cancelled_epoch":@(epoch),@"scheduled_delay_ms":delay});return;
         }
+        if ([state.source isEqual:RVSpeedPresetSource] && !RVSpeedThreeXEnabled()) return;
         if (!RVSpeedCurrent(current,video)) { state.gate=@"waiting_for_current_player";RVSpeedSelectionReadback(current,state,delay.unsignedIntegerValue,state.gate);return; }
         if (!RVOrdinaryContent(RVPlaybackForPlayer(current))) { state.gate=@"waiting_for_ordinary_content";RVSpeedSelectionReadback(current,state,delay.unsignedIntegerValue,state.gate);return; }
         float actual=RVSpeedObserved(current);state.observed=actual;
@@ -103,6 +108,12 @@ static void RVSpeedQueue(id player,RVSpeedState *state) {
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1010*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if (state.queuedEpoch==epoch) state.queueActive=NO;
+        // A locally requested 3x can be clamped by the native engine.
+        // Only carry a confirmed rate over to the next video.
+        id current=weakPlayer;
+        if (state.epoch==epoch && [state.source isEqual:RVSpeedPresetSource] &&
+            RVSpeedPresetOwner(current,video) && RVSpeedThreeXConfirmed(RVSpeedObserved(current)) && RVEnabled(@"remember_speed"))
+            [NSUserDefaults.standardUserDefaults setFloat:3.f forKey:@"RVPort.lastSpeed"];
     });
 }
 static void RVSpeedChoose(id player,float rate,id model,NSString *source) {
@@ -115,7 +126,7 @@ static void RVSpeedChoose(id player,float rate,id model,NSString *source) {
     if (!isfinite(rate) || rate<.25f || rate>4.f || !state.video) { state.gate=@"native_choice_preserved_without_retry";return; }
     // Initial native defaults never become a remembered user selection.
     float remembered=model ? RVSpeedFloat(model,"rate") : rate;
-    if (RVEnabled(@"remember_speed") && isfinite(remembered) && remembered>=.25f && remembered<=4.f)
+    if (![source isEqual:RVSpeedPresetSource] && RVEnabled(@"remember_speed") && isfinite(remembered) && remembered>=.25f && remembered<=4.f)
         [NSUserDefaults.standardUserDefaults setFloat:remembered forKey:@"RVPort.lastSpeed"];
     state.gate=@"native_choice_captured";RVSpeedQueue(player,state);
 }
@@ -153,6 +164,7 @@ static NSDictionary *RVSpeedReport(void) {
 }
 static void RVInstallSpeedChoices(void) {
     RVInstallSpeedThreeX();
+    RVInstallSpeedPreset();
     RVInstallSpeedContext();
     RVSpeedSessionID=NSUUID.UUID.UUIDString;
     RVSpeedLaunchNumber=[NSUserDefaults.standardUserDefaults integerForKey:@"RVPort.speedLaunchNumber"]+1;
@@ -249,6 +261,7 @@ static void RVInstallSpeedChoices(void) {
     RVHook(@"YTPlayerViewController",@"singleVideo:playbackRateDidChange:",@"v@:@f",NO,^id(IMP original,SEL sel) {
         return ^(id player,id video,float rate) {
             ((void(*)(id,SEL,id,float))original)(player,sel,video,rate);
+            if (NSThread.isMainThread && RVSpeedPresetControl.player==player) [RVSpeedPresetControl refreshRate];
             RVSpeedCheckpoint(@"native_rate_changed",player,@{@"callback_rate":@(isfinite(rate) ? rate : 0),@"active_video_matches":@(video==RVObject(player,"activeVideo"))});
         };
     });
