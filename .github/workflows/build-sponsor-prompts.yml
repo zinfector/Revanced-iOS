@@ -1,8 +1,8 @@
-name: Build 3x playback preset with Xcode
+name: Check Home layout after video exit with Xcode
 
 on:
   push:
-    branches: [fix/speed-control-3x-0.3.72]
+    branches: [fix/home-return-0.3.72]
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip(),
               'clang': subprocess.check_output(['xcrun', '--sdk', 'iphoneos', 'clang', '--version'], text=True).strip(),
               'tests_run': True,
-              'test_scope': 'Home feed hooks, playback speed preset geometry and rate readback',
+              'test_scope': 'Home feed hooks and placeholder sizing, playback speed preset geometry and rate readback',
           }
           Path('build/cloud-build.json').write_text(json.dumps(provenance, indent=2)+'\n')
           PY

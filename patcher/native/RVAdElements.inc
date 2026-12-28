@@ -108,7 +108,9 @@ static BOOL RVAdCollapseController(id controller,NSString *route) {
     if (!RVEnabled(@"feed_ads")) return NO;
     return (marker && marker==entry) || RVAdStructuralElement(entry,nil,route);
 }
+#include "RVAdPlaceholderLayout.inc"
 static void RVInstallStructuralAdCells(void) {
+    RVInstallAdPlaceholderLayout();
     // The ad subclass calls this native superclass initializer before binding its
     // renderer API. Keep a real controller and native layout/disposal semantics.
     RVAdHook(@"YTElementsCellController",@"initWithEntry:parentResponder:",@"@@:@@",NO,^id(IMP original,SEL sel) {

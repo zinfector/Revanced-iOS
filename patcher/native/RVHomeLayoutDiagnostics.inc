@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT
+// Sample only the existing layout on USB request. No reloads, text, IDs,
+// content payloads, or requests to manufacture cells for offscreen entries.
+static id RVHomeMetric(CGFloat value) {
+    return isfinite(value) ? @(value) : (id)NSNull.null;
+}
+static NSDictionary *RVHomeLayoutReport(void) {
+    if (!NSThread.isMainThread || !RVEnabled(@"diagnostics")) return @{};
+    RVAdDisplayState *state=RVAdDisplayLastOwner;
+    UIViewController *owner=state.owner;
+    if (![owner isKindOfClass:NSClassFromString(@"YTAppCollectionViewController")] ||
+        !owner.viewIfLoaded.window || objc_getAssociatedObject(owner,RVAdDisplayKey)!=state)
+        return @{@"status":@"collection_not_foreground"};
+    UICollectionView *view=RVObject(owner,"collectionView");
+    if (![view isKindOfClass:UICollectionView.class] || !view.window)
+        return @{@"status":@"collection_unavailable"};
+    NSArray *sections=RVObject(owner,"sectionControllers");
+    if (![sections isKindOfClass:NSArray.class]) sections=@[];
+    NSArray *visible=view.indexPathsForVisibleItems;
+    NSInteger count=view.numberOfSections;
+    NSMutableArray *items=[NSMutableArray array];
+    NSIndexPath *firstVisible=[visible sortedArrayUsingSelector:@selector(compare:)].firstObject;
+    NSInteger first=firstVisible ? MAX(0,firstVisible.section-3) : 0;
+    for (NSInteger s=first;s<count && s<first+40 && items.count<64;s++) {
+        NSInteger total=[view numberOfItemsInSection:s];
+        id controller=(NSUInteger)s<sections.count ? sections[s] : nil;
+        for (NSInteger i=0;i<total && items.count<64;i++) {
+            NSIndexPath *path=[NSIndexPath indexPathForItem:i inSection:s];
+            UICollectionViewLayoutAttributes *attr=[view.collectionViewLayout layoutAttributesForItemAtIndexPath:path];
+            NSMutableDictionary *row=[@{@"section":@(s),@"item":@(i),@"placeholder":@(RVAdPlaceholderAt(controller,i)),
+                @"visible":@([visible containsObject:path]),@"has_layout":@(attr!=nil)} mutableCopy];
+            if (attr) {
+                row[@"top"]=RVHomeMetric(attr.frame.origin.y);
+                row[@"height"]=RVHomeMetric(attr.frame.size.height);
+                row[@"width"]=RVHomeMetric(attr.frame.size.width);
+                row[@"hidden"]=@(attr.hidden);
+            }
+            [items addObject:row];
+        }
+    }
+    return @{@"status":@"sampled",@"generation":@(state.generation),@"section_count":@(count),
+        @"model_sections":@(sections.count),@"collection":NSStringFromClass(view.class),
+        @"layout":NSStringFromClass(view.collectionViewLayout.class) ?: @"none",
+        @"offset_y":RVHomeMetric(view.contentOffset.y),@"content_height":RVHomeMetric(view.contentSize.height),
+        @"viewport_height":RVHomeMetric(view.bounds.size.height),@"visible_count":@(visible.count),@"items":items};
+}

@@ -8,6 +8,7 @@
 #include <errno.h>
 #import <Security/Security.h>
 #include "RVDebugAgent.inc"
+#include "RVHomeLayoutDiagnostics.inc"
 
 enum { RVUSBPort=49629,RVUSBRequestLimit=8192,RVUSBResponseLimit=16*1024*1024,RVUSBClientLimit=4 };
 static NSString *const RVUSBEnabledPreference=@"rvport.usb-diagnostics.enabled";
@@ -49,7 +50,12 @@ static NSDictionary *RVDiagnosticsSnapshot(NSString *topic) {
     NSDictionary *data=nil;
     if ([topic isEqual:@"dearrow"]) data=RVDAUIReport();
     else if ([topic isEqual:@"watch"]) data=RVDAWatchReport();
-    else if ([topic isEqual:@"adblock"]) data=RVAdReport();
+    else if ([topic isEqual:@"adblock"]) {
+        NSMutableDictionary *ads=[RVAdReport() mutableCopy];
+        @try { ads[@"feed_layout"]=RVHomeLayoutReport(); }
+        @catch (NSException *exception) { ads[@"feed_layout"]=@{@"status":@"layout_in_transition"}; }
+        data=ads;
+    }
     else if ([topic isEqual:@"speed"]) data=RVSpeedReport();
     else if ([topic isEqual:@"ryd"]) data=RVDislikeCheckpointReport();
     else if ([topic isEqual:@"sponsorblock"]) data=RVSponsorReport();

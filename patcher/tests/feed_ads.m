@@ -101,6 +101,49 @@ static BOOL RVAdIsClass(id x, NSString *name) { return [x isKindOfClass:NSClassF
 #import "../native/RVAdDisplayDiagnostics.inc"
 #import "../native/RVAdElements.inc"
 
+@interface TestFeedSection : NSObject
+@property(nonatomic,strong) NSArray *entries;
+@end
+@implementation TestFeedSection
+- (NSInteger)numberOfItems { return (NSInteger)self.entries.count; }
+- (id)viewModel { return self; }
+- (id)entryAtIndex:(NSUInteger)index { return self.entries[index]; }
+@end
+
+@interface YTCollectionViewController : NSObject
+@property(nonatomic,strong) NSArray *sectionControllers;
+@property(nonatomic) NSUInteger measurements;
+@end
+@implementation YTCollectionViewController
+- (RVAdSizeRange)collectionNode:(id)node constrainedSizeForItemAtIndexPath:(NSIndexPath *)path {
+    self.measurements++;
+    return (RVAdSizeRange){{320,10},{440,CGFLOAT_MAX}};
+}
+@end
+@interface YTAppCollectionViewController : YTCollectionViewController @end
+@implementation YTAppCollectionViewController @end
+
+static void testPlaceholderLayout(id marked,id ordinary) {
+    TestFeedSection *section=[TestFeedSection new];
+    section.entries=@[ordinary,marked,[YTIElementRenderer emptyCellElementRenderer]];
+    YTAppCollectionViewController *owner=[YTAppCollectionViewController new];
+    owner.sectionControllers=@[section];
+    for (NSUInteger i=0;i<4;i++) {
+        NSUInteger indices[]={0,i};
+        NSIndexPath *path=[NSIndexPath indexPathWithIndexes:indices length:2];
+        RVAdSizeRange r=[owner collectionNode:nil constrainedSizeForItemAtIndexPath:path];
+        assert(r.min.width==320 && r.max.width==440);
+        if (i==1) { assert(r.min.height==1 && r.max.height==1); }
+        else { assert(r.min.height==10 && r.max.height==CGFLOAT_MAX); }
+    }
+    assert(owner.measurements==4);
+    RVAdSizeRange r={{320,0},{320,400}};
+    feed=NO;assert(RVAdPlaceholderRange(r,section,1).max.height==400);
+    feed=YES;diagnostics=NO;assert(RVAdPlaceholderRange(r,section,1).max.height==1);
+    diagnostics=YES;section.entries=@[ordinary,ordinary];
+    assert(RVAdPlaceholderRange(r,section,1).max.height==400);
+}
+
 int main(void) {
     @autoreleasepool {
         RVInstallStructuralAdCells();
@@ -116,6 +159,7 @@ int main(void) {
         wrapped.elementRenderer=ad;
         id result=RVAdEmptyElementRoot(wrapped,nil,@"test");
         assert(result!=wrapped && wrapped.elementRenderer==ad && RVAdIsReplacement(result));
+        testPlaceholderLayout(result,ordinary);
         assert(!RVAdIsReplacement([YTIElementRenderer emptyCellElementRenderer]));
         assert(RVAdEmptyElementRoot(result,nil,@"test")==result);
 
