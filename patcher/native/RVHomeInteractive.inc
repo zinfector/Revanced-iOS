@@ -8,12 +8,17 @@
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) NSUInteger generation;
 @property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *cells;
+@property(nonatomic,weak) RVHomeState *owner;
+@property(nonatomic,weak) CADisplayLink *returnLink;
+@property(nonatomic) CFTimeInterval began;
+@property(nonatomic) CGFloat initial;
+- (void)rewind:(CADisplayLink *)link;
 @end
-@implementation RVHomePreview @end
 
 static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
     RVHomePreview *preview=s.preview;
     if (!preview) return;
+    [preview.returnLink invalidate];
     s.preview=nil;
     for (UICollectionViewCell *cell in preview.cells.allObjects) {
         CALayer *layer=cell.layer;
@@ -105,37 +110,65 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
         p.fraction=fraction;
         const HCFrame *from=p.from.bytes,*to=p.to.bytes;
         const HCItem *items=p.roles.bytes;
-        NSUInteger live=0;
+        NSUInteger live=0,anchors=0,measured=0;
         for (NSUInteger i=0;i<p.paths.count;i++) {
             UICollectionViewCell *cell=[list cellForItemAtIndexPath:p.paths[i]];
             if (!cell || from[i].h<18) continue;
             [p.cells addObject:cell];
             HCFrame f=hcTween(from[i],to[i],fraction);
             RVHomeCaption *caption=objc_getAssociatedObject(cell,&RVHomeCaptionKey);
-            if (items[i].role==HCVideo && !caption) caption=RVHomeMakeCaption(list,cell,p.paths[i]);
-            if (caption) { RVHomeLayoutCaption(caption,f);live++; }
+            if (items[i].role==HCVideo) {
+                if (!caption) caption=RVHomeMakeCaption(list,cell,p.paths[i],destination,to[i].w);
+                anchors+=RVHomeAnchorOverlays(cell,from[i].w,f.w);
+            }
+            if (caption) {
+                RVHomeLayoutCaption(caption,f,fraction);live++;
+                if (caption.measured) measured++;
+            }
             double dx,dy;
             CGFloat ratio=hcMediaTransform(from[i],f,&dx,&dy);
             CATransform3D t=CATransform3DMakeScale(ratio,ratio,1);
             t.m41=dx;t.m42=dy;
-            NSValue *value=[NSValue valueWithCATransform3D:t];
-            CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"transform"];
-            hold.fromValue=value;hold.toValue=value;hold.duration=1;hold.speed=0;
-            hold.fillMode=kCAFillModeBoth;hold.removedOnCompletion=NO;
             [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
-            [cell.layer addAnimation:hold forKey:@"RVPort.Home.pinch"];
+            RVHomeHold(cell.layer,t,@"RVPort.Home.pinch");
         }
-        s.liveLabels=live;
+        s.liveLabels=live;s.anchoredOverlays=anchors;s.measuredTargets=measured;
         s.previewSteps++;
     } @catch (NSException *ex) { RVHomeEndPreview(s,YES); }
     @finally { [CATransaction commit]; }
 }
+@implementation RVHomePreview
+- (void)rewind:(CADisplayLink *)link {
+    RVHomeState *state=self.owner;
+    UICollectionView *list=state.list;
+    if (state.preview!=self) { [link invalidate];return; }
+    CGFloat left=1-(link.targetTimestamp-self.began)/.18;
+    if (left<=0 || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
+        self.generation!=RVHomeGeneration(state.owner)) {
+        RVHomeEndPreview(state,NO);return;
+    }
+    CGFloat distance=self.destination>RVHomeColumns(list) ? -.18 : .22;
+    RVHomePreviewScale(list,1+distance*self.initial*left*left,CGPointZero);
+}
+@end
+static void RVHomeRewind(RVHomeState *s) {
+    RVHomePreview *p=s.preview;
+    if (!p || p.returnLink) return;
+    if (UIAccessibilityIsReduceMotionEnabled() || !s.list.window || s.dirty || s.changing ||
+        RVHomeUpdating(s.list) || p.generation!=RVHomeGeneration(s.owner)) {
+        RVHomeEndPreview(s,NO);return;
+    }
+    p.owner=s;p.initial=p.fraction;p.began=CACurrentMediaTime();
+    CADisplayLink *link=[CADisplayLink displayLinkWithTarget:p selector:@selector(rewind:)];
+    p.returnLink=link;
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
 static void RVHomeGestureEnded(UICollectionView *list,BOOL commit) {
     RVHomeState *s=RVHomeGet(list);RVHomePreview *p=s.preview;
     if (!p) return;
-    if (!commit) { RVHomeEndPreview(s,YES);return; }
+    if (!commit) { RVHomeRewind(s);return; }
     // Give an accepted snap time to take over the current presentation.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if (s.preview==p) RVHomeEndPreview(s,YES);
+        if (s.preview==p) RVHomeRewind(s);
     });
 }

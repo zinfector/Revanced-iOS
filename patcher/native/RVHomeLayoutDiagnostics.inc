@@ -48,6 +48,7 @@ static NSDictionary *RVHomeLayoutReport(void) {
             @"animated_cards":@(grid.animatedCards),@"compact_cards":@(grid.compactCards),
             @"moved_menus":@(grid.movedMenus),@"pinch_updates":@(grid.previewSteps),
             @"live_labels":@(grid.liveLabels),
+            @"anchored_overlays":@(grid.anchoredOverlays),@"measured_targets":@(grid.measuredTargets),
             @"inspected_cards":@(grid.inspectedCards),@"card_stage":grid.cardStage ?: @"none",
             @"projection":grid.projection ?: @"none"},
         @"model_sections":@(sections.count),@"collection":NSStringFromClass(view.class),

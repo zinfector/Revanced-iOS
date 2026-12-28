@@ -34,6 +34,8 @@
 @property(nonatomic,strong) RVHomeMotion *motion;
 @property(nonatomic,strong) RVHomePreview *preview;
 @property(nonatomic) NSUInteger movedMenus,previewSteps,liveLabels;
+@property(nonatomic) NSUInteger anchoredOverlays,measuredTargets;
+@property(nonatomic,strong) NSMapTable *captionMetrics;
 @property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
 @property(nonatomic,copy) NSString *cardStage;
 @property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *styled;

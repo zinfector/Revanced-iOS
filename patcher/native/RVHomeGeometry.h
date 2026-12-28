@@ -53,10 +53,38 @@ static inline int hcMetadata(double width,double titleY,double channelX,double c
 static inline double hcPinchFraction(double scale,int current,int maximum) {
     if (!isfinite(scale) || scale<=0 || current<1 || current>maximum ||
         (scale<1 && current==maximum) || (scale>1 && current==1)) return 0;
-    return fmin(1,scale<1 ? (1-scale)/.26 : (scale-1)/.32);
+    // Complete the visual move exactly when the recognizer will accept it.
+    return fmin(1,scale<1 ? (1-scale)/(1-.82) : (scale-1)/(1.22-1));
 }
 static inline HCFrame hcTween(HCFrame a,HCFrame b,double p) {
+    if (p<=0) return a;
+    if (p>=1) return b;
     return (HCFrame){a.x+(b.x-a.x)*p,a.y+(b.y-a.y)*p,a.w+(b.w-a.w)*p,a.h+(b.h-a.h)*p};
+}
+// A badge travels with the closest corner, retaining its point dimensions
+// and edge insets. Progress strips stretch horizontally only.
+typedef enum { HCFree, HCCorner, HCProgress } HCOverlay;
+static inline HCOverlay hcOverlayKind(double w,HCFrame r) {
+    double h=w*9/16,right=w-r.x-r.w,bottom=h-r.y-r.h;
+    if (!(w>=112 && r.x>=-1 && r.y>=-1 && right>=-1 && bottom>=-1)) return HCFree;
+    if (r.h>0 && r.h<=5 && bottom<=6 && r.w>=w*.65) return HCProgress;
+    if (r.w>=10 && r.w<=fmin(116,w*.79) && r.h>=9 && r.h<=40 &&
+        fmin(r.x,right)<=22 && fmin(r.y,bottom)<=22) return HCCorner;
+    return HCFree;
+}
+static inline HCFrame hcOverlayFrame(double w,double dest,HCFrame r,HCOverlay kind) {
+    if (kind==HCFree) return r;
+    if (kind==HCProgress) {r.x*=dest/w;r.w*=dest/w;}
+    else if (r.x+r.w*.5>w*.5) r.x+=dest-w;
+    if (r.y+r.h*.5>w*9/32) r.y+=(dest-w)*9/16;
+    return r;
+}
+// Return a child transform in parent points, before uniform media scaling.
+static inline HCFrame hcOverlayTransform(double w,double dest,HCFrame r,HCOverlay kind,double ax,double ay) {
+    HCFrame t=hcOverlayFrame(w,dest,r,kind);
+    double k=w/dest;
+    return (HCFrame){(t.x+t.w*ax)*k-(r.x+r.w*ax),(t.y+t.h*ay)*k-(r.y+r.h*ay),
+                     kind==HCProgress ? 1 : k,k};
 }
 // Transform around the layer center. Matching the top edge keeps the media
 // directly above the separately typeset caption at every gesture fraction.

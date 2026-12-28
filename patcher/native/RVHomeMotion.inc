@@ -73,7 +73,10 @@ static void RVHomeFinishMotion(RVHomeState *s) {
         CGFloat dx=0,dy=0;
         if (old) {
             CGRect from=old.CGRectValue;
-            dx=CGRectGetMidX(from)-center.x;dy=CGRectGetMidY(from)-center.y;
+            dx=CGRectGetMidX(from)-center.x;
+            // Keep the thumbnail and its corner overlays registered even
+            // when Texture resolves a different number of metadata lines.
+            dy=CGRectGetMinY(from)-CGRectGetMinY(f);
         } else {
             dx=(motion.focus.x-center.x)*.28;dy=(motion.focus.y-center.y)*.28;
         }

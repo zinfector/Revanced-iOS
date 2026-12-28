@@ -90,6 +90,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         RVHomeGestureEnded(list,NO);return;
     }
     int next=hcSnap(self.columns,self.maximum,gesture.scale,1);
+    if (next!=self.columns) RVHomePreviewScale(list,gesture.scale,self.focus);
     RVHomeGestureEnded(list,next!=self.columns);
     if (next!=self.columns && next>=1 && next<=self.maximum)
         RVHomeRequestColumns(owner,list,next,self.focus);

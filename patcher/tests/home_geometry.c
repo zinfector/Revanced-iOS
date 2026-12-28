@@ -30,7 +30,26 @@ int main(void) {
     CHECK(row.channel.w==80 && row.title.w==124 && row.menuX==121 && row.menuY==140);
     CHECK(hcMetadata(136,89,56,133,16,1,1,&row) && row.menuX==15 && row.channel.x==30);
     CHECK(hcPinchFraction(.7,3,3)==0 && hcPinchFraction(1.2,1,3)==0);
-    CHECK(fabs(hcPinchFraction(.87,2,3)-.5)<.00001 && hcPinchFraction(1.5,2,3)==1);
+    CHECK(fabs(hcPinchFraction(.91,2,3)-.5)<.00001 && hcPinchFraction(1.5,2,3)==1);
+    CHECK(hcPinchFraction(.82,1,3)==1 && hcPinchFraction(1.22,3,3)==1);
+    CHECK(hcOverlayKind(136,(HCFrame){0,0,136,76.5})==HCFree);
+    CHECK(hcOverlayKind(208,(HCFrame){60,44,30,20})==HCFree);
+    const double widths[]={440,208,136,208,440};
+    for (int j=0;j<4;j++) for (int i=0;i<=100;i++) {
+        double w=widths[j],dest=w+(widths[j+1]-w)*i/100.,s=dest/w;
+        HCFrame badges[]={{w-52,w*.5625-26,44,18},{8,8,24,24},{0,w*.5625-3,w,3}};
+        for (int k=0;k<3;k++) {
+            HCFrame a=badges[k];
+            HCOverlay kind=hcOverlayKind(w,a);
+            CHECK(kind==(k==2 ? HCProgress : HCCorner));
+            double ax=.25,ay=.75;
+            HCFrame t=hcOverlayTransform(w,dest,a,kind,ax,ay);
+            double x=(a.x+(1-t.w)*a.w*ax+t.x)*s,y=(a.y+(1-t.h)*a.h*ay+t.y)*s;
+            CHECK(fabs(t.w*a.w*s-(k==2 ? dest : a.w))<1e-6 && fabs(t.h*a.h*s-a.h)<1e-6);
+            CHECK(fabs(x-(k==2 ? 0 : k==1 ? 8 : dest-52))<1e-6);
+            CHECK(fabs(y-(k==2 ? dest*.5625-3 : k==1 ? 8 : dest*.5625-26))<1e-6);
+        }
+    }
     HCFrame mid=hcTween((HCFrame){8,0,208,220},(HCFrame){296,20,136,180},.5);
     CHECK(mid.x==152 && mid.y==10 && mid.w==172 && mid.h==200);
     for (int i=0;i<=100;i++) {
