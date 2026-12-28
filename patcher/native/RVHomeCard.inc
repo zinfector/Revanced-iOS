@@ -3,12 +3,13 @@
 // its gesture handlers, the metadata and the overflow control in the cell.
 static char RVHomeCardKey;
 @interface RVHomeCardStyle : NSObject
-@property(nonatomic,weak) id root,titleNode;
-@property(nonatomic,weak) CALayer *avatar,*title;
-@property(nonatomic,strong) UILabel *label;
+@property(nonatomic,weak) id root,titleNode,channelNode;
+@property(nonatomic,weak) CALayer *avatar,*title,*channel,*menu;
+@property(nonatomic,strong) UILabel *label,*byline;
+@property(nonatomic,copy) NSString *channelSource;
 @property(nonatomic) CGSize size;
-@property(nonatomic) float opacity;
-@property(nonatomic) CGAffineTransform moved;
+@property(nonatomic) float opacity,channelOpacity;
+@property(nonatomic) CGAffineTransform moved,menuTransform;
 @end
 @implementation RVHomeCardStyle @end
 
@@ -16,9 +17,12 @@ static void RVHomeUnstyle(UICollectionViewCell *cell) {
     RVHomeCardStyle *card=objc_getAssociatedObject(cell,&RVHomeCardKey);
     if (!card) return;
     if (card.title.opacity==0) card.title.opacity=card.opacity;
+    if (card.channel.opacity==0) card.channel.opacity=card.channelOpacity;
     if (card.avatar && CGAffineTransformEqualToTransform(card.avatar.affineTransform,card.moved))
         card.avatar.affineTransform=CGAffineTransformIdentity;
-    [card.label removeFromSuperview];
+    if (card.menu && CGAffineTransformEqualToTransform(card.menu.affineTransform,card.menuTransform))
+        card.menu.affineTransform=CGAffineTransformIdentity;
+    [card.label removeFromSuperview];[card.byline removeFromSuperview];
     objc_setAssociatedObject(cell,&RVHomeCardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void RVHomeClearCards(RVHomeState *state) {
@@ -33,7 +37,7 @@ static BOOL RVHomeDescends(CALayer *layer,CALayer *ancestor) {
 }
 // Look for the leading, square channel control next to the native title.
 // Pick the outermost matching container so the touch surface travels too.
-static CALayer *RVHomeLogo(CALayer *root,CGFloat width,CGFloat y,BOOL rtl) {
+static CALayer *RVHomeControl(CALayer *root,CGFloat width,CGFloat y,BOOL rtl,BOOL menu) {
     NSMutableArray<CALayer *> *layers=[NSMutableArray arrayWithObject:root];
     for (NSUInteger i=0;i<layers.count;i++) {
         CALayer *p=layers[i];
@@ -41,8 +45,14 @@ static CALayer *RVHomeLogo(CALayer *root,CGFloat width,CGFloat y,BOOL rtl) {
         if (p!=root) {
             CGRect f=[root convertRect:p.bounds fromLayer:p];
             CGFloat leading=rtl ? width-CGRectGetMaxX(f) : f.origin.x;
-            if (leading>=0 && leading<=21 && fabs(f.origin.y-y)<=9 &&
-                f.size.width>=26 && f.size.width<=46 && fabs(f.size.height-f.size.width)<=3 &&
+            CGFloat trailing=width-leading-f.size.width/2;
+            BOOL match=menu ?
+                (trailing>=10 && trailing<=32 && fabs(CGRectGetMidY(f)-y-10)<=8 &&
+                 f.size.width>=14 && f.size.width<=52 && f.size.height>=12 && f.size.height<=52 &&
+                 fabs(f.size.height-f.size.width)<=12) :
+                (leading>=0 && leading<=21 && fabs(f.origin.y-y)<=9 && f.size.width>=26 &&
+                 f.size.width<=46 && fabs(f.size.height-f.size.width)<=3);
+            if (match &&
                 CATransform3DIsIdentity(p.transform) && fabs(p.anchorPoint.x-.5)<.01 &&
                 fabs(p.anchorPoint.y-.5)<.01) return p;
         }
@@ -50,17 +60,26 @@ static CALayer *RVHomeLogo(CALayer *root,CGFloat width,CGFloat y,BOOL rtl) {
     }
     return nil;
 }
+static void RVHomeChannelText(RVHomeCardStyle *card,NSString *source) {
+    if ([card.channelSource isEqual:source]) return;
+    card.channelSource=source;
+    NSString *text=[source stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@" \u00b7 "];
+    card.byline.text=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
 static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     CGSize size=cell.bounds.size;
     CGFloat w=size.width;
     RVHomeCardStyle *old=objc_getAssociatedObject(cell,&RVHomeCardKey);
     if (old && old.root==root && CGSizeEqualToSize(old.size,size) &&
-        RVHomeDescends(old.title,cell.layer) && RVHomeDescends(old.avatar,cell.layer) &&
+        RVHomeDescends(old.title,cell.layer) && RVHomeDescends(old.avatar,cell.layer) && RVHomeDescends(old.channel,cell.layer) &&
+        (!old.menu || (RVHomeDescends(old.menu,cell.layer) && CGAffineTransformEqualToTransform(old.menu.affineTransform,old.menuTransform))) &&
         CGAffineTransformEqualToTransform(old.avatar.affineTransform,old.moved)) {
         NSAttributedString *live=RVObject(old.titleNode,"attributedText");
-        if ([live isKindOfClass:NSAttributedString.class] && live.length) {
+        NSAttributedString *byline=RVObject(old.channelNode,"attributedText");
+        if ([live isKindOfClass:NSAttributedString.class] && live.length && [byline isKindOfClass:NSAttributedString.class] && byline.length) {
             if (![old.label.text isEqual:live.string]) old.label.text=live.string;
-            old.title.opacity=0;return YES;
+            RVHomeChannelText(old,byline.string);
+            old.title.opacity=0;old.channel.opacity=0;return YES;
         }
     }
     if (old) RVHomeUnstyle(cell);
@@ -83,12 +102,14 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
         else if (f.origin.y>=tf.origin.y+12 && f.origin.y<cf.origin.y) { channel=node;cf=f; }
     }
     if (!title || !channel || tf.origin.y>thumb+32) { s.cardStage=@"text_geometry_unavailable";return NO; }
-    CALayer *avatar=RVHomeLogo(cell.layer,w,tf.origin.y,rtl);
+    CALayer *avatar=RVHomeControl(cell.layer,w,tf.origin.y,rtl,NO);
     if (!avatar) { s.cardStage=@"avatar_unavailable";return NO; }
     NSAttributedString *text=RVObject(title,"attributedText");
     CGFloat channelX=rtl ? w-CGRectGetMaxX(cf) : cf.origin.x;
+    CALayer *menu=RVHomeControl(cell.layer,w,tf.origin.y,rtl,YES);
+    if (menu==avatar || RVHomeDescends((CALayer *)RVObject(title,"layer"),menu)) menu=nil;
     HCMeta meta;
-    if (!hcMetadata(w,tf.origin.y,channelX,cf.origin.y,cf.size.height,rtl,&meta)) return NO;
+    if (!hcMetadata(w,tf.origin.y,channelX,cf.origin.y,cf.size.height,rtl,menu!=nil,&meta)) return NO;
     RVHomeCardStyle *card=[RVHomeCardStyle new];
     card.root=root;card.titleNode=title;card.title=RVObject(title,"layer");
     card.avatar=avatar;card.size=size;card.opacity=card.title.opacity;
@@ -103,15 +124,35 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     label.textColor=[color isKindOfClass:UIColor.class] ? color : UIColor.labelColor;
     CGFloat h=MIN(meta.title.h,ceil([label sizeThatFits:CGSizeMake(meta.title.w,CGFLOAT_MAX)].height));
     label.frame=CGRectMake(meta.title.x,meta.title.y,meta.title.w,h);
+    NSAttributedString *line=RVObject(channel,"attributedText");
+    if (![line isKindOfClass:NSAttributedString.class] || !line.length) return NO;
+    card.channelNode=channel;card.channel=RVObject(channel,"layer");card.channelOpacity=card.channel.opacity;
+    UILabel *byline=[UILabel new];card.byline=byline;
+    byline.userInteractionEnabled=NO;byline.isAccessibilityElement=NO;
+    byline.textAlignment=label.textAlignment;byline.lineBreakMode=NSLineBreakByTruncatingTail;
+    byline.font=[UIFont systemFontOfSize:w<160 ? 10.5 : 11.5 weight:UIFontWeightRegular];
+    byline.numberOfLines=cf.size.height>=24 ? 2 : 1;
+    id tint=[line attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+    byline.textColor=[tint isKindOfClass:UIColor.class] ? tint : UIColor.secondaryLabelColor;
+    RVHomeChannelText(card,line.string);
+    CGFloat byHeight=ceil([byline sizeThatFits:CGSizeMake(meta.channel.w,CGFLOAT_MAX)].height);
+    byline.frame=CGRectMake(meta.channel.x,meta.channel.y,meta.channel.w,MIN(meta.channel.h,byHeight));
     CGRect src=[cell.layer convertRect:avatar.bounds fromLayer:avatar];
     CGPoint dst=CGPointMake(meta.avatar.x+meta.avatar.w*.5,meta.avatar.y+meta.avatar.h*.5);
     CGPoint target=[avatar.superlayer convertPoint:dst fromLayer:cell.layer];
     CGFloat scale=meta.avatar.w/src.size.width;
     card.moved=CGAffineTransformMake(scale,0,0,scale,target.x-avatar.position.x,target.y-avatar.position.y);
+    if (menu) {
+        card.menu=menu;
+        CGPoint center=[menu.superlayer convertPoint:CGPointMake(meta.menuX,meta.menuY) fromLayer:cell.layer];
+        card.menuTransform=CGAffineTransformMakeTranslation(center.x-menu.position.x,center.y-menu.position.y);
+    }
     objc_setAssociatedObject(cell,&RVHomeCardKey,card,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [s.styled addObject:cell];
-    [cell addSubview:label];card.title.opacity=0;avatar.affineTransform=card.moved;
-    s.cardStage=@"inline_avatar";return YES;
+    [cell addSubview:label];[cell addSubview:byline];
+    card.title.opacity=0;card.channel.opacity=0;avatar.affineTransform=card.moved;
+    if (menu) menu.affineTransform=card.menuTransform;
+    s.cardStage=menu ? @"channel_row_menu" : @"leading_avatar";return YES;
 }
 static void RVHomeStyleCards(RVHomeState *s) {
     UICollectionView *list=s.list;
@@ -124,13 +165,17 @@ static void RVHomeStyleCards(RVHomeState *s) {
         if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@")) return;
         if (!s.styled) s.styled=[NSHashTable weakObjectsHashTable];
         NSHashTable *keep=[NSHashTable weakObjectsHashTable];
-        s.inspectedCards=0;s.compactCards=0;
+        s.inspectedCards=0;s.compactCards=0;s.movedMenus=0;
         for (UICollectionViewCell *cell in list.visibleCells) {
             NSIndexPath *path=[list indexPathForCell:cell];
             if (!path || [s.measure.roles[path] integerValue]!=HCVideo) continue;
             s.inspectedCards++;
             id root=RVCommentRow(map,path);
-            if (RVHomeStyleOne(s,cell,root)) { [keep addObject:cell];s.compactCards++; }
+            if (RVHomeStyleOne(s,cell,root)) {
+                [keep addObject:cell];s.compactCards++;
+                RVHomeCardStyle *style=objc_getAssociatedObject(cell,&RVHomeCardKey);
+                if (style.menu) s.movedMenus++;
+            }
         }
         for (UICollectionViewCell *cell in s.styled.allObjects)
             if (![keep containsObject:cell]) { RVHomeUnstyle(cell);[s.styled removeObject:cell]; }
@@ -147,6 +192,8 @@ static void RVHomeInstallCardLayout(void) {
                 RVHomeUnstyle(cell);[CATransaction commit];
             }
             [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
+            [cell.layer removeAnimationForKey:@"RVPort.Home.pinch"];
+            [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
             ((void(*)(id,SEL))original)(cell,sel);
         };
     });

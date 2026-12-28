@@ -31,8 +31,19 @@ static void RVHomeBeginMotion(RVHomeState *state,CGPoint point) {
         CGRect f=RVHomeViewportFrame(list,path);
         if (f.size.height>=24) frames[path]=[NSValue valueWithCGRect:f];
     }
+    RVHomePreview *preview=state.preview;
+    if (preview) {
+        const HCFrame *from=preview.from.bytes,*to=preview.to.bytes;
+        for (NSUInteger i=0;i<preview.paths.count;i++) {
+            if (!frames[preview.paths[i]]) continue;
+            HCFrame f=hcTween(from[i],to[i],preview.fraction);
+            frames[preview.paths[i]]=[NSValue valueWithCGRect:CGRectMake(f.x-list.bounds.origin.x,
+                f.y-list.bounds.origin.y,f.w,f.h)];
+        }
+    }
     motion.origins=frames;
     UIView *cover=[list snapshotViewAfterScreenUpdates:NO];
+    RVHomeEndPreview(state,NO);
     if (cover) {
         cover.accessibilityElementsHidden=YES;cover.userInteractionEnabled=NO;
         cover.frame=[list convertRect:list.bounds toView:parent];
@@ -72,8 +83,10 @@ static void RVHomeFinishMotion(RVHomeState *s) {
         CABasicAnimation *position=[CABasicAnimation animationWithKeyPath:@"position"];
         position.additive=YES;position.fromValue=[NSValue valueWithCGPoint:CGPointMake(dx,dy)];
         position.toValue=[NSValue valueWithCGPoint:CGPointZero];
-        CABasicAnimation *zoom=[CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        zoom.fromValue=@(scale);zoom.toValue=@1;
+        CABasicAnimation *zoom=[CABasicAnimation animationWithKeyPath:@"transform"];
+        CGFloat vertical=old ? MAX(.32,MIN(3.3,old.CGRectValue.size.height/f.size.height)) : scale;
+        zoom.fromValue=[NSValue valueWithCATransform3D:CATransform3DMakeScale(scale,vertical,1)];
+        zoom.toValue=[NSValue valueWithCATransform3D:CATransform3DIdentity];
         CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
         fade.fromValue=old ? @.82 : @0;fade.toValue=@(cell.layer.opacity);
         CAAnimationGroup *group=[CAAnimationGroup animation];

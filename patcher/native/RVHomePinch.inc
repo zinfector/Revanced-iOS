@@ -18,7 +18,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     UICollectionView *list=self.list;
     if (!list || gesture!=self.recognizer || !self.owner || touch.window!=list.window) return NO;
-    if (self.armed) { self.armed=NO;return NO; } // Another finger joined after recognition.
+    if (self.armed) { self.armed=NO;RVHomeGestureEnded(list,NO);return NO; }
     if (touch.type!=UITouchTypeDirect) return NO;
     UIView *view=touch.view;
     for (;view && view!=list;view=view.superview) {
@@ -55,12 +55,13 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     UICollectionView *list=self.list;
     id owner=self.owner;
     if (!owner || !list || gesture!=self.recognizer || gesture.view!=list || !list.window) {
-        self.armed=NO;return;
+        self.armed=NO;RVHomeGestureEnded(list,NO);return;
     }
     UIGestureRecognizer *settings=objc_getAssociatedObject(list.window,RVGestureKey);
     if (settings.numberOfTouches>=3 || settings.state==UIGestureRecognizerStateBegan ||
-        settings.state==UIGestureRecognizerStateChanged) { self.armed=NO;return; }
+        settings.state==UIGestureRecognizerStateChanged) { self.armed=NO;RVHomeGestureEnded(list,NO);return; }
     if (gesture.state==UIGestureRecognizerStateBegan) {
+        RVHomeEndPreview(RVHomeGet(list),NO);
         self.columns=RVHomeColumns(list);
         self.maximum=RVHomeMaxColumns(list);
         self.size=list.bounds.size;
@@ -70,19 +71,26 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         self.focus=[gesture locationInView:list];
         self.armed=gesture.numberOfTouches==2 && CGRectContainsPoint(list.bounds,self.focus) &&
             self.columns>=1 && self.columns<=self.maximum;
+        if (self.armed) RVHomePreviewScale(list,gesture.scale,self.focus);
         return;
     }
     if (!self.armed) return;
     if (gesture.state==UIGestureRecognizerStateChanged) {
-        if (gesture.numberOfTouches>2) self.armed=NO;
+        if (gesture.numberOfTouches>2 || self.generation!=RVHomeGeneration(owner) ||
+            !CGSizeEqualToSize(self.size,list.bounds.size)) {
+            self.armed=NO;RVHomeGestureEnded(list,NO);
+        } else RVHomePreviewScale(list,gesture.scale,self.focus);
         return;
     }
     self.armed=NO;
     if (gesture.state!=UIGestureRecognizerStateEnded || !RVHomeEligible(owner,list) ||
         !CGSizeEqualToSize(self.size,list.bounds.size) || !CGRectContainsPoint(list.bounds,self.focus) ||
         self.columns!=RVHomeColumns(list) || self.maximum!=RVHomeMaxColumns(list) ||
-        self.generation!=[(RVAdDisplayState *)objc_getAssociatedObject(owner,RVAdDisplayKey) generation]) return;
+        self.generation!=[(RVAdDisplayState *)objc_getAssociatedObject(owner,RVAdDisplayKey) generation]) {
+        RVHomeGestureEnded(list,NO);return;
+    }
     int next=hcSnap(self.columns,self.maximum,gesture.scale,1);
+    RVHomeGestureEnded(list,next!=self.columns);
     if (next!=self.columns && next>=1 && next<=self.maximum)
         RVHomeRequestColumns(owner,list,next,self.focus);
 }

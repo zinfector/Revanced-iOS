@@ -25,20 +25,32 @@ static inline int hcMaxColumns(double width,double minimum) {
 // Phone portrait uses a compact title and avatar rail. Allow 3 tiles
 // starting at 368pt, including the two margins and two inter-item gaps.
 static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
-typedef struct { HCFrame title,avatar; double font; } HCMeta;
+typedef struct { HCFrame title,avatar,channel; double font,menuX,menuY; } HCMeta;
 static inline int hcMetadata(double width,double titleY,double channelX,double channelY,
-                             double lineHeight,int rtl,HCMeta *out) {
+                             double lineHeight,int rtl,int hasMenu,HCMeta *out) {
     if (!out || !isfinite(width) || width<112 || !isfinite(titleY) ||
         !isfinite(channelX) || !isfinite(channelY) || !isfinite(lineHeight) ||
         lineHeight<=0 || channelX<26 || channelX>=width || channelY-titleY<13) return 0;
     double logo=width<160 ? 16 : 18;
-    double titleWidth=width-6-38;
-    double titleHeight=channelY-titleY-1;
-    out->title=(HCFrame){rtl ? 38 : 6,titleY,titleWidth,titleHeight};
-    out->avatar=(HCFrame){rtl ? width-channelX+4 : channelX-4-logo,
-        channelY+(fmin(20,lineHeight)-logo)/2,logo,logo};
-    out->font=width<160 ? 12.5 : 14;
+    double titleWidth=width-6-(hasMenu ? 6 : 38);
+    double start=titleY-(width<160 ? 3 : 1);
+    double titleHeight=channelY-start-1;
+    out->title=(HCFrame){rtl && !hasMenu ? 38 : 6,start,titleWidth,titleHeight};
+    out->avatar=(HCFrame){rtl ? width-6-logo : 6,
+        channelY+(fmin(14,lineHeight)-logo)/2,logo,logo};
+    double trailing=hasMenu ? 30 : 6;
+    out->channel=(HCFrame){rtl ? trailing : 10+logo,channelY,width-10-logo-trailing,lineHeight};
+    out->menuX=rtl ? 15 : width-15;out->menuY=channelY+fmin(14,lineHeight)*.5;
+    out->font=width<160 ? 12 : 14;
     return 1;
+}
+static inline double hcPinchFraction(double scale,int current,int maximum) {
+    if (!isfinite(scale) || scale<=0 || current<1 || current>maximum ||
+        (scale<1 && current==maximum) || (scale>1 && current==1)) return 0;
+    return fmin(1,scale<1 ? (1-scale)/.26 : (scale-1)/.32);
+}
+static inline HCFrame hcTween(HCFrame a,HCFrame b,double p) {
+    return (HCFrame){a.x+(b.x-a.x)*p,a.y+(b.y-a.y)*p,a.w+(b.w-a.w)*p,a.h+(b.h-a.h)*p};
 }
 static inline int hcSnap(int current,int maximum,double scale,int ended) {
     if (!ended || !isfinite(scale) || scale<=0 || current<1 || current>3 ||

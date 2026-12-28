@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+// A gesture only changes presentation. Reflow the visible paths once per
+// direction, then interpolate on each scale update without remeasuring.
+@interface RVHomePreview : NSObject
+@property(nonatomic,strong) NSArray<NSIndexPath *> *paths;
+@property(nonatomic,strong) NSData *from,*to;
+@property(nonatomic) int destination;
+@property(nonatomic) CGFloat fraction;
+@property(nonatomic) NSUInteger generation;
+@property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *cells;
+@end
+@implementation RVHomePreview @end
+
+static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
+    RVHomePreview *preview=s.preview;
+    if (!preview) return;
+    s.preview=nil;
+    for (UICollectionViewCell *cell in preview.cells.allObjects) {
+        CALayer *layer=cell.layer;
+        CALayer *shown=layer.presentationLayer;
+        CATransform3D start=shown ? shown.transform : layer.transform;
+        [layer removeAnimationForKey:@"RVPort.Home.pinch"];
+        if (!springBack || !cell.window || UIAccessibilityIsReduceMotionEnabled()) continue;
+        CABasicAnimation *back=[CABasicAnimation animationWithKeyPath:@"transform"];
+        back.fromValue=[NSValue valueWithCATransform3D:start];
+        back.toValue=[NSValue valueWithCATransform3D:layer.transform];
+        back.duration=.18;back.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [layer addAnimation:back forKey:@"RVPort.Home.return"];
+    }
+}
+static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint focus) {
+    UICollectionView *list=s.list;
+    NSArray *paths=[list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)];
+    NSUInteger count=paths.count;
+    if (!count || count>96) return nil;
+    NSArray *sections=RVObject(s.owner,"sectionControllers");
+    if (![sections isKindOfClass:NSArray.class] || (NSInteger)sections.count!=list.numberOfSections) return nil;
+    NSMutableData *old=[NSMutableData dataWithLength:count*sizeof(HCFrame)];
+    NSMutableData *target=[NSMutableData dataWithLength:count*sizeof(HCFrame)];
+    NSMutableData *roles=[NSMutableData dataWithLength:count*sizeof(HCItem)];
+    HCFrame *from=old.mutableBytes,*to=target.mutableBytes;HCItem *items=roles.mutableBytes;
+    CGFloat width=RVHomeWidth(list),newWidth=hcWidth(width,destination),best=CGFLOAT_MAX;
+    NSUInteger anchor=0;
+    BOOL rtl=list.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    for (NSUInteger i=0;i<count;i++) {
+        NSIndexPath *path=paths[i];
+        if ((NSUInteger)path.section>=sections.count) return nil;
+        CGRect f=[s.layout layoutAttributesForItemAtIndexPath:path].frame;
+        if (CGRectIsEmpty(f)) return nil;
+        from[i]=(HCFrame){f.origin.x,f.origin.y,f.size.width,f.size.height};
+        HCRole role=(HCRole)[s.measure.roles[path] integerValue];
+        if (!s.measure && !path.item && [list numberOfItemsInSection:path.section]==1) {
+            id entry=RVHomeEntry(sections[path.section],0);
+            if (entry) {
+                NSNumber *known=[s.known objectForKey:entry];
+                if (!known) { known=@(RVHomeRoleForEntry(entry));[s.known setObject:known forKey:entry]; }
+                role=(HCRole)known.integerValue;
+            }
+        }
+        if (role==HCFull && f.size.height<=8.01) role=HCSpacer;
+        CGFloat h=f.size.height;
+        if (role==HCVideo) h=MAX(52,h+(newWidth-f.size.width)*9/16);
+        items[i]=(HCItem){role,h};
+        if (f.size.height>24) {
+            CGFloat dx=MAX(0,MAX(CGRectGetMinX(f)-focus.x,focus.x-CGRectGetMaxX(f)));
+            CGFloat dy=MAX(0,MAX(CGRectGetMinY(f)-focus.y,focus.y-CGRectGetMaxY(f)));
+            CGFloat d=hypot(dx,dy);
+            if (d<best) { best=d;anchor=i; }
+        }
+    }
+    double height=0;
+    if (destination==1) {
+        for (NSUInteger i=0;i<count;i++) {
+            to[i]=(HCFrame){0,height,width,items[i].height};height+=items[i].height;
+        }
+    } else if (!hcPlan(items,count,width,destination,to,&height)) return nil;
+    double y=focus.y-to[anchor].y-to[anchor].h*fmin(1,fmax(0,(focus.y-from[anchor].y)/from[anchor].h));
+    for (NSUInteger i=0;i<count;i++) {
+        to[i].y+=y;
+        if (rtl) to[i].x=width-to[i].x-to[i].w;
+    }
+    RVHomePreview *p=[RVHomePreview new];p.from=old;p.to=target;p.paths=paths;
+    p.generation=RVHomeGeneration(s.owner);p.destination=destination;p.cells=[NSHashTable weakObjectsHashTable];
+    return p;
+}
+static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focus) {
+    RVHomeState *s=RVHomeGet(list);
+    if (!s || s.dirty || s.changing || RVHomeUpdating(list) || UIAccessibilityIsReduceMotionEnabled()) {
+        RVHomeEndPreview(s,YES);return;
+    }
+    int columns=RVHomeColumns(list);
+    CGFloat fraction=hcPinchFraction(scale,columns,RVHomeMaxColumns(list));
+    int destination=columns+(scale<1 ? 1 : -1);
+    @try {
+        if (s.preview && (s.preview.destination!=destination || s.preview.generation!=RVHomeGeneration(s.owner)))
+            RVHomeEndPreview(s,NO);
+        if (fraction<=0) { RVHomeEndPreview(s,NO);return; }
+        if (!s.preview) s.preview=RVHomePreviewPlan(s,destination,focus);
+        RVHomePreview *p=s.preview;
+        if (!p) return;
+        p.fraction=fraction;
+        const HCFrame *from=p.from.bytes,*to=p.to.bytes;
+        for (NSUInteger i=0;i<p.paths.count;i++) {
+            UICollectionViewCell *cell=[list cellForItemAtIndexPath:p.paths[i]];
+            if (!cell || from[i].h<18) continue;
+            HCFrame f=hcTween(from[i],to[i],fraction);
+            CATransform3D t=CATransform3DMakeScale(f.w/from[i].w,f.h/from[i].h,1);
+            t.m41=f.x+f.w*.5-from[i].x-from[i].w*.5;
+            t.m42=f.y+f.h*.5-from[i].y-from[i].h*.5;
+            NSValue *value=[NSValue valueWithCATransform3D:t];
+            CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"transform"];
+            hold.fromValue=value;hold.toValue=value;hold.duration=1;hold.speed=0;
+            hold.fillMode=kCAFillModeBoth;hold.removedOnCompletion=NO;
+            [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
+            [cell.layer addAnimation:hold forKey:@"RVPort.Home.pinch"];
+            [p.cells addObject:cell];
+        }
+        s.previewSteps++;
+    } @catch (NSException *ex) { RVHomeEndPreview(s,YES); }
+}
+static void RVHomeGestureEnded(UICollectionView *list,BOOL commit) {
+    RVHomeState *s=RVHomeGet(list);RVHomePreview *p=s.preview;
+    if (!p) return;
+    if (!commit) { RVHomeEndPreview(s,YES);return; }
+    // Give an accepted snap time to take over the current presentation.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if (s.preview==p) RVHomeEndPreview(s,YES);
+    });
+}

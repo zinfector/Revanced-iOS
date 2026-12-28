@@ -20,7 +20,7 @@
 @end
 @implementation RVHomePlan @end
 
-@class RVHomeMotion;
+@class RVHomeMotion,RVHomePreview;
 @interface RVHomeState : NSObject
 @property(nonatomic,weak) UIViewController *owner;
 @property(nonatomic,weak) UICollectionView *list;
@@ -32,6 +32,8 @@
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
 @property(nonatomic) NSUInteger lastVideoCount;
 @property(nonatomic,strong) RVHomeMotion *motion;
+@property(nonatomic,strong) RVHomePreview *preview;
+@property(nonatomic) NSUInteger movedMenus,previewSteps;
 @property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
 @property(nonatomic,copy) NSString *cardStage;
 @property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *styled;
@@ -118,6 +120,7 @@ static RVHomeMeasure *RVHomeMeasureList(RVHomeState *state,int columns) {
 }
 static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point);
 static void RVHomeVerify(RVHomeState *state);
+#include "RVHomeInteractive.inc"
 #include "RVHomePinch.inc"
 #include "RVHomeLayout.inc"
 #include "RVHomeMotion.inc"
@@ -139,6 +142,7 @@ static void RVHomeRemeasure(RVHomeState *state,RVHomeMeasure *measure) {
 }
 static void RVHomeRestore(RVHomeState *state,NSString *reason) {
     state.serial++;state.changing=NO;state.stage=reason;
+    RVHomeEndPreview(state,NO);
     RVHomeCancelMotion(state);
     if (state.measure) RVHomeRemeasure(state,nil);
 }
