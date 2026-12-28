@@ -5,6 +5,7 @@ static IMP RVHomeOriginalRect,RVHomeOriginalSize;
 static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *layout) {
     RVHomeMeasure *m=state.measure;
     UICollectionView *list=state.list;
+    state.projection=@"waiting_for_native_layout";
     if (!m || !list || !m.videos || fabs(m.width-RVHomeWidth(list))>1) return nil;
     CGSize size=((CGSize(*)(id,SEL))RVHomeOriginalSize)(layout,@selector(collectionViewContentSize));
     if (!isfinite(size.height) || size.height<=0 || !isfinite(size.width) || size.width<=0) return nil;
@@ -43,7 +44,9 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
         if (role==HCVideo) {
             // Don't publish narrow attributes while the backing node is
             // still measured at its old width.
-            if (fabs(f.size.width-hcWidth(m.width,m.columns))>1.1) return nil;
+            if (fabs(f.size.width-hcWidth(m.width,m.columns))>1.1) {
+                state.projection=@"waiting_for_tile_width";return nil;
+            }
             tiles++;
         }
         indices[i]=count;
@@ -82,6 +85,7 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
     RVHomePlan *plan=[RVHomePlan new];
     plan.size=CGSizeMake(size.width,height+MAX(0,size.height-last));
     plan.cells=lookup;plan.all=all;plan.pairs=pairs;
+    state.projection=pairs ? @"paired" : @"no_adjacent_tiles";
     return plan;
 }
 static RVHomeState *RVHomeLayoutState(id layout) {
@@ -141,6 +145,7 @@ static BOOL RVHomeInstallLayout(void) {
                 @try { s.plan=RVHomeBuildPlan(s,layout); }
                 @catch (NSException *ex) { s.stage=@"projection_unavailable"; }
             } @finally { s.busy=NO; }
+            if (!s.plan.pairs && !s.checking && !s.dirty) RVHomeVerify(s);
         };
     });
     return ready;

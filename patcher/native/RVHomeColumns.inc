@@ -27,8 +27,10 @@
 @property(atomic,strong) RVHomeMeasure *measure;
 @property(nonatomic,strong) RVHomePlan *plan;
 @property(nonatomic,strong) NSMapTable *known;
-@property(nonatomic) BOOL busy,queued,dirty,changing;
+@property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
+@property(nonatomic) NSUInteger lastVideoCount;
+@property(nonatomic,copy) NSString *projection;
 @property(nonatomic,copy) NSString *stage;
 @end
 @implementation RVHomeState @end
@@ -103,11 +105,13 @@ static RVHomeMeasure *RVHomeMeasureList(RVHomeState *state,int columns) {
         if (role.integerValue==HCVideo) videos++;
         if (role.integerValue!=HCFull) roles[[NSIndexPath indexPathForItem:0 inSection:(NSInteger)i]]=role;
     }
+    state.lastVideoCount=videos;
     RVHomeMeasure *result=[RVHomeMeasure new];
     result.columns=columns;result.width=RVHomeWidth(list);result.roles=roles;result.videos=videos;
     return result;
 }
 static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point);
+static void RVHomeVerify(RVHomeState *state);
 #include "RVHomePinch.inc"
 #include "RVHomeLayout.inc"
 // Keep the preference local to this Home collection. A refresh or a
@@ -137,14 +141,18 @@ static void RVHomeQueueSync(RVHomeState *state) {
     });
 }
 static void RVHomeVerify(RVHomeState *state) {
+    state.checking=YES;
     NSUInteger revision=++state.revision;
     __weak RVHomeState *weak=state;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,850*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         RVHomeState *s=weak;
-        if (!s.measure || revision!=s.revision || !s.list.window || s!=RVHomeGet(s.list)) return;
+        if (!s || revision!=s.revision) return;
+        s.checking=NO;
+        if (!s.measure || !s.list.window || s!=RVHomeGet(s.list)) return;
         if (RVHomeUpdating(s.list) || s.dirty) { RVHomeQueueSync(s);return; }
         if (!s.plan) RVHomeRestore(s,@"native_width_restored");
-        else s.stage=s.plan.pairs ? @"home_grid_ready" : @"no_adjacent_tiles";
+        else if (!s.plan.pairs) RVHomeRestore(s,@"no_adjacent_tiles");
+        else s.stage=@"home_grid_ready";
     });
 }
 static void RVHomeSync(RVHomeState *state) {
@@ -238,15 +246,23 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
 }
 static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point) {
     RVHomeState *state=RVHomeGet(list);
-    if (!state || state.owner!=owner || state.changing) return;
+    if (!state || state.owner!=owner || state.changing || state.dirty) return;
     NSUInteger request=++state.requests,generation=RVHomeGeneration(owner);
-    // A simultaneous native pan may still be ending in this event dispatch.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,45*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if (state!=RVHomeGet(list) || request!=state.requests || state.changing ||
-            generation!=RVHomeGeneration(owner)) return;
-        @try { RVHomeCommit(state,columns,point); }
-        @catch (NSException *ex) { RVHomeRestore(state,@"transition_unavailable"); }
-    });
+    // UIKit can end the pinch before the second finger lifts. Wait briefly
+    // for the native pan to settle and discard the request if scrolling wins.
+    CGFloat y=list.contentOffset.y;
+    __block BOOL consumed=NO;
+    for (NSNumber *ms in @[@45,@120,@245]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ms.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if (consumed || state!=RVHomeGet(list) || request!=state.requests || state.changing || state.dirty ||
+                generation!=RVHomeGeneration(owner)) return;
+            if (fabs(y-list.contentOffset.y)>40) { consumed=YES;state.stage=@"scroll_won";return; }
+            if ((list.tracking || list.dragging || RVHomeUpdating(list)) && ms.intValue<245) return;
+            consumed=YES;
+            @try { RVHomeCommit(state,columns,point); }
+            @catch (NSException *ex) { RVHomeRestore(state,@"transition_unavailable"); }
+        });
+    }
 }
 static void RVHomeAttach(id owner,BOOL changed) {
     if (!NSThread.isMainThread || !RVHomeHooksReady || ![owner isKindOfClass:NSClassFromString(@"YTAppCollectionViewController")] ||
@@ -256,7 +272,7 @@ static void RVHomeAttach(id owner,BOOL changed) {
     if (s && (s.list!=list || s.layout!=list.collectionViewLayout || !RVHomeSurface(owner))) {
         RVHomeRestore(s,@"owner_changed");
         for (id object in @[owner,s.list ?: NSNull.null,s.layout ?: NSNull.null])
-            if (RVHomeGet(object)==s) objc_setAssociatedObject(object,&RVHomeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (RVHomeGet(object)==s) objc_setAssociatedObject(object,&RVHomeKey,nil,OBJC_ASSOCIATION_RETAIN);
         s=nil;
     }
     if (!s) {
@@ -264,7 +280,7 @@ static void RVHomeAttach(id owner,BOOL changed) {
         s=[RVHomeState new];s.owner=owner;s.list=list;s.layout=list.collectionViewLayout;s.stage=@"home_pinch_ready";
         s.known=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality
                                      valueOptions:NSPointerFunctionsStrongMemory];
-        for (id object in @[owner,list,s.layout]) objc_setAssociatedObject(object,&RVHomeKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for (id object in @[owner,list,s.layout]) objc_setAssociatedObject(object,&RVHomeKey,s,OBJC_ASSOCIATION_RETAIN);
         RVHomeAttachPinch(owner,list);
     }
     if (s.measure && (changed || s.generation!=RVHomeGeneration(owner) || fabs(RVHomeWidth(list)-s.measure.width)>.5)) {
