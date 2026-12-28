@@ -2,6 +2,9 @@
 // Keep collection layout attributes intact. Temporarily drive the mounted
 // layers during the gesture and restore them before native measurement.
 @interface RVHomePreview : NSObject
+@property(nonatomic,strong) NSIndexPath *anchor;
+@property(nonatomic,copy) NSDictionary<NSIndexPath *,UICollectionViewLayoutAttributes *> *mounts;
+@property(nonatomic) BOOL incomplete;
 @property(nonatomic,strong) NSArray<NSIndexPath *> *paths;
 @property(nonatomic,strong) NSData *from,*to,*roles;
 @property(nonatomic) int destination;
@@ -21,12 +24,13 @@ static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
     if (!preview) return;
     [preview.returnLink invalidate];
     s.preview=nil;
+    BOOL staged=s.mounts.count>0;s.mounts=nil;
     for (UICollectionViewCell *cell in preview.cells.allObjects) {
         CALayer *layer=cell.layer;
         CALayer *shown=layer.presentationLayer;
         CATransform3D start=shown ? shown.transform : layer.transform;
         RVHomeReleaseCaption(cell);
-        if (!springBack || !cell.window || UIAccessibilityIsReduceMotionEnabled()) continue;
+        if (!springBack || staged || !cell.window || UIAccessibilityIsReduceMotionEnabled()) continue;
         CABasicAnimation *back=[CABasicAnimation animationWithKeyPath:@"transform"];
         // The title becomes native again here. Only translate its return,
         // so cancellation never zooms or distorts the type.
@@ -35,60 +39,89 @@ static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
         back.duration=.18;back.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         [layer addAnimation:back forKey:@"RVPort.Home.return"];
     }
+    if (staged && !s.busy) {
+        [s.layout invalidateLayout];
+        if (!s.changing && !s.dirty && s.list.window && !RVHomeUpdating(s.list))
+            [s.list layoutIfNeeded];
+    }
 }
 static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint focus) {
     UICollectionView *list=s.list;
-    NSArray *paths=[list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)];
-    NSUInteger count=paths.count;
-    if (!count || count>96) return nil;
-    NSArray *sections=RVObject(s.owner,"sectionControllers");
-    if (![sections isKindOfClass:NSArray.class] || (NSInteger)sections.count!=list.numberOfSections) return nil;
-    NSMutableData *old=[NSMutableData dataWithLength:count*sizeof(HCFrame)];
-    NSMutableData *target=[NSMutableData dataWithLength:count*sizeof(HCFrame)];
-    NSMutableData *roles=[NSMutableData dataWithLength:count*sizeof(HCItem)];
-    HCFrame *from=old.mutableBytes,*to=target.mutableBytes;HCItem *items=roles.mutableBytes;
-    CGFloat width=RVHomeWidth(list),newWidth=hcWidth(width,destination),best=CGFLOAT_MAX;
-    NSUInteger anchor=0;
-    BOOL rtl=list.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
-    for (NSUInteger i=0;i<count;i++) {
-        NSIndexPath *path=paths[i];
-        if ((NSUInteger)path.section>=sections.count) return nil;
-        CGRect f=[s.layout layoutAttributesForItemAtIndexPath:path].frame;
-        if (CGRectIsEmpty(f)) return nil;
-        from[i]=(HCFrame){f.origin.x,f.origin.y,f.size.width,f.size.height};
-        HCRole role=(HCRole)[s.measure.roles[path] integerValue];
-        if (!s.measure && !path.item && [list numberOfItemsInSection:path.section]==1) {
-            id entry=RVHomeEntry(sections[path.section],0);
-            if (entry) {
-                NSNumber *known=[s.known objectForKey:entry];
-                if (!known) { known=@(RVHomeRoleForEntry(entry));[s.known setObject:known forKey:entry]; }
-                role=(HCRole)known.integerValue;
-            }
-        }
-        if (role==HCFull && f.size.height<=8.01) role=HCSpacer;
-        CGFloat h=f.size.height;
-        if (role==HCVideo) h=MAX(52,h+(newWidth-f.size.width)*9/16);
-        items[i]=(HCItem){role,h};
-        if (f.size.height>24) {
-            CGFloat dx=MAX(0,MAX(CGRectGetMinX(f)-focus.x,focus.x-CGRectGetMaxX(f)));
-            CGFloat dy=MAX(0,MAX(CGRectGetMinY(f)-focus.y,focus.y-CGRectGetMaxY(f)));
-            CGFloat d=hypot(dx,dy);
-            if (d<best) { best=d;anchor=i; }
-        }
+    int current=RVHomeColumns(list);
+    CGFloat width=RVHomeWidth(list);
+    NSUInteger generation=RVHomeGeneration(s.owner);
+    NSIndexPath *anchor=RVHomeAnchor(list,focus);
+    if (!anchor || s.busy || s.mounts.count || (current>1 && !s.plan)) return nil;
+    RVHomeMeasure *m=RVHomeMeasureList(s,destination);
+    if (!m || !m.videos) return nil;
+
+    // Read the same unprojected pass used by prepareLayout. The current
+    // compact frames already share rows and must never be packed again.
+    CGSize size;
+    NSArray *source=nil;
+    s.busy=YES;
+    @try { source=RVHomeNativePass(s.layout,&size); }
+    @finally { s.busy=NO; }
+    if (!source.count || source.count>20000) return nil;
+    RVHomePlan *start=s.plan;
+    if (current==1) {
+        NSMutableDictionary *cells=[NSMutableDictionary dictionary];
+        for (UICollectionViewLayoutAttributes *a in source)
+            if (a.representedElementCategory==UICollectionElementCategoryCell) cells[a.indexPath]=[a copy];
+        start=[RVHomePlan new];start.cells=cells;start.size=size;
     }
-    double height=0;
-    if (destination==1) {
-        for (NSUInteger i=0;i<count;i++) {
-            to[i]=(HCFrame){0,height,width,items[i].height};height+=items[i].height;
-        }
-    } else if (!hcPlan(items,count,width,destination,to,&height)) return nil;
-    double y=focus.y-to[anchor].y-to[anchor].h*fmin(1,fmax(0,(focus.y-from[anchor].y)/from[anchor].h));
-    for (NSUInteger i=0;i<count;i++) {
-        to[i].y+=y;
-        if (rtl) to[i].x=width-to[i].x-to[i].w;
+    if (!start.cells[anchor]) return nil;
+    if (!s.seenLayouts || s.seenGeneration!=generation || fabs(width-s.seenWidth)>.25) {
+        s.seenLayouts=[NSMutableDictionary dictionary];s.seenGeneration=generation;s.seenWidth=width;
     }
-    RVHomePreview *p=[RVHomePreview new];p.from=old;p.to=target;p.paths=paths;p.roles=roles;
-    p.generation=RVHomeGeneration(s.owner);p.destination=destination;p.cells=[NSHashTable weakObjectsHashTable];
+    s.seenLayouts[@(current)]=start;
+    RVHomePlan *target=s.seenLayouts[@(destination)];
+    if (!target || target.cells.count!=start.cells.count ||
+        ![[NSSet setWithArray:target.cells.allKeys] isEqualToSet:[NSSet setWithArray:start.cells.allKeys]]) {
+        target=RVHomeProject(s,m,source,size,YES);
+    }
+    if (!target.cells[anchor] || target.cells.count!=start.cells.count) return nil;
+
+    // Match RVHomeCommit's focus, viewport insets and top/bottom clamping.
+    CGRect viewport=list.bounds;
+    UIEdgeInsets insets=list.adjustedContentInset;
+    CGFloat offset=hcOffset(RVHomeRect(start.cells[anchor].frame),RVHomeRect(target.cells[anchor].frame),
+        viewport.origin.y,focus.y-viewport.origin.y,-insets.top,
+        target.size.height-viewport.size.height+insets.bottom);
+    CGFloat shift=viewport.origin.y-offset;
+    NSMutableArray *paths=[NSMutableArray array];
+    NSMutableData *old=[NSMutableData data],*end=[NSMutableData data],*roles=[NSMutableData data];
+    NSMutableDictionary *mounts=[NSMutableDictionary dictionary];
+    NSUInteger videos=0,entering=0;
+    for (NSIndexPath *path in [start.cells.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        UICollectionViewLayoutAttributes *a=start.cells[path],*b=target.cells[path];
+        if (!b) return nil;
+        CGRect f=a.frame,g=CGRectOffset(b.frame,0,shift);
+        if (a.hidden || CGRectIsEmpty(f) || f.size.height<18 || CGRectIsEmpty(g)) continue;
+        BOOL visible=CGRectIntersectsRect(f,viewport),arrives=CGRectIntersectsRect(g,viewport);
+        if (!visible && !arrives) continue;
+        if (paths.count>=96) return nil;
+        HCRole role=(HCRole)[m.roles[path] integerValue];
+        if (role==HCVideo && arrives) { videos++;if (!visible) entering++; }
+        if (!visible) {
+            // Keep the source size so Texture can display the native cell.
+            // Its model frame now intersects the viewport. The transform
+            // starts at the original offscreen position.
+            UICollectionViewLayoutAttributes *placed=[a copy];
+            CGRect frame=f;
+            frame.origin=CGPointMake(CGRectGetMidX(g)-f.size.width*.5,CGRectGetMidY(g)-f.size.height*.5);
+            placed.frame=frame;mounts[path]=placed;
+        }
+        HCFrame before=RVHomeRect(f),after=RVHomeRect(g);
+        HCItem item={role,g.size.height};
+        [old appendBytes:&before length:sizeof(before)];[end appendBytes:&after length:sizeof(after)];
+        [roles appendBytes:&item length:sizeof(item)];[paths addObject:path];
+    }
+    if (!paths.count) return nil;
+    RVHomePreview *p=[RVHomePreview new];p.from=old;p.to=end;p.paths=paths;p.roles=roles;
+    p.generation=generation;p.destination=destination;p.cells=[NSHashTable weakObjectsHashTable];
+    p.anchor=anchor;p.mounts=mounts;
+    s.previewVideos=videos;s.enteringVideos=entering;s.mountedVideos=0;
     return p;
 }
 static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focus) {
@@ -104,21 +137,31 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
         if (s.preview && (s.preview.destination!=destination || s.preview.generation!=RVHomeGeneration(s.owner)))
             RVHomeEndPreview(s,NO);
         if (fraction<=0) { RVHomeEndPreview(s,NO);return; }
-        if (!s.preview) s.preview=RVHomePreviewPlan(s,destination,focus);
+        if (!s.preview) {
+            s.preview=RVHomePreviewPlan(s,destination,focus);
+            if (s.preview.mounts.count) {
+                s.mounts=s.preview.mounts;
+                [s.layout invalidateLayout];
+                [list layoutIfNeeded];
+            }
+        }
         RVHomePreview *p=s.preview;
         if (!p) return;
         p.fraction=fraction;
         const HCFrame *from=p.from.bytes,*to=p.to.bytes;
         const HCItem *items=p.roles.bytes;
-        NSUInteger live=0,anchors=0,measured=0;
+        NSUInteger live=0,anchors=0,measured=0,mounted=0;
+        p.incomplete=NO;
         for (NSUInteger i=0;i<p.paths.count;i++) {
             UICollectionViewCell *cell=[list cellForItemAtIndexPath:p.paths[i]];
-            if (!cell || from[i].h<18) continue;
+            if (!cell || !cell.window) { p.incomplete=YES;continue; }
             [p.cells addObject:cell];
             HCFrame f=hcTween(from[i],to[i],fraction);
             RVHomeCaption *caption=objc_getAssociatedObject(cell,&RVHomeCaptionKey);
             if (items[i].role==HCVideo) {
+                if (p.mounts[p.paths[i]]) mounted++;
                 if (!caption) caption=RVHomeMakeCaption(list,cell,p.paths[i],destination,to[i].w);
+                if (!caption) p.incomplete=YES;
                 anchors+=RVHomeAnchorOverlays(cell,from[i].w,f.w);
             }
             if (caption) {
@@ -126,13 +169,17 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
                 if (caption.measured) measured++;
             }
             double dx,dy;
-            CGFloat ratio=hcMediaTransform(from[i],f,&dx,&dy);
+            HCFrame base=from[i];
+            UICollectionViewLayoutAttributes *placed=p.mounts[p.paths[i]];
+            if (placed) base=RVHomeRect(placed.frame);
+            CGFloat ratio=hcMediaTransform(base,f,&dx,&dy);
             CATransform3D t=CATransform3DMakeScale(ratio,ratio,1);
             t.m41=dx;t.m42=dy;
             [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
             [cell.layer removeAnimationForKey:@"RVPort.Home.spread"];
             RVHomeDrive(cell.layer,t);
         }
+        s.mountedVideos=mounted;
         s.liveLabels=live;s.anchoredOverlays=anchors;s.measuredTargets=measured;
         s.previewSteps++;
     } @catch (NSException *ex) { RVHomeEndPreview(s,YES); }

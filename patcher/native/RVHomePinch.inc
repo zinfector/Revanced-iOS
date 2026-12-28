@@ -74,7 +74,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         }
         self.probe=sample;self.previousWidth=width;state.displayedWidth=width;
     } else self.probe=nil;
-    [self advance:link.targetTimestamp-link.timestamp force:refresh];
+    [self advance:link.targetTimestamp-link.timestamp force:refresh || preview.incomplete];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     UICollectionView *list=self.list;

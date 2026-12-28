@@ -2,15 +2,8 @@
 // Build from a complete native pass. Never ask Texture to manufacture nodes.
 // Rect queries, direct item lookups and the scroll extent use the same plan.
 static IMP RVHomeOriginalRect,RVHomeOriginalSize;
-static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *layout) {
-    RVHomeMeasure *m=state.measure;
+static RVHomePlan *RVHomeProject(RVHomeState *state,RVHomeMeasure *m,NSArray *source,CGSize size,BOOL predict) {
     UICollectionView *list=state.list;
-    state.projection=@"waiting_for_native_layout";
-    if (!m || !list || !m.videos || fabs(m.width-RVHomeWidth(list))>1) return nil;
-    CGSize size=((CGSize(*)(id,SEL))RVHomeOriginalSize)(layout,@selector(collectionViewContentSize));
-    if (!isfinite(size.height) || size.height<=0 || !isfinite(size.width) || size.width<=0) return nil;
-    CGRect bounds=CGRectMake(0,0,ceil(size.width),ceil(size.height)+1);
-    NSArray *source=((id(*)(id,SEL,CGRect))RVHomeOriginalRect)(layout,@selector(layoutAttributesForElementsInRect:),bounds);
     if (![source isKindOfClass:NSArray.class] || !source.count || source.count>20000) return nil;
     NSMutableArray<UICollectionViewLayoutAttributes *> *cells=[NSMutableArray array],*extras=[NSMutableArray array];
     for (UICollectionViewLayoutAttributes *attr in source) {
@@ -44,7 +37,7 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
         if (role==HCVideo) {
             // Don't publish narrow attributes while the backing node is
             // still measured at its old width.
-            if (fabs(f.size.width-hcWidth(m.width,m.columns))>1.1) {
+            if (!predict && fabs(f.size.width-hcWidth(m.width,m.columns))>1.1) {
                 // Retain a previous projection only for an unchanged set
                 // of paths. Never answer an insert with stale attributes.
                 RVHomePlan *prior=state.plan;
@@ -58,11 +51,19 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
             tiles++;
         }
         indices[i]=count;
-        items[count++]=(HCItem){role,MAX(.01,f.size.height)};
+        CGFloat h=f.size.height;
+        if (predict && role==HCVideo)
+            h=hcProjectedHeight(f.size.width,h,hcWidth(m.width,m.columns),m.columns);
+        items[count++]=(HCItem){role,MAX(.01,h)};
         last=CGRectGetMaxY(f);
     }
     double height=0;
-    if (!tiles || !hcPlan(items,count,m.width,m.columns,frames,&height)) return nil;
+    if (!tiles) return nil;
+    if (m.columns==1) {
+        for (NSUInteger i=0;i<count;i++) {
+            frames[i]=(HCFrame){0,height,m.width,items[i].height};height+=items[i].height;
+        }
+    } else if (!hcPlan(items,count,m.width,m.columns,frames,&height)) return nil;
     NSMutableArray *all=[NSMutableArray arrayWithCapacity:source.count];
     NSMutableDictionary *lookup=[NSMutableDictionary dictionaryWithCapacity:cells.count];
     BOOL rtl=list.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
@@ -93,8 +94,39 @@ static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *la
     RVHomePlan *plan=[RVHomePlan new];
     plan.size=CGSizeMake(size.width,height+MAX(0,size.height-last));
     plan.cells=lookup;plan.all=all;plan.pairs=pairs;
-    state.projection=pairs ? @"paired" : @"no_adjacent_tiles";
+    if (!predict) state.projection=pairs ? @"paired" : @"no_adjacent_tiles";
     return plan;
+}
+static NSArray *RVHomeNativePass(UICollectionViewLayout *layout,CGSize *size) {
+    *size=((CGSize(*)(id,SEL))RVHomeOriginalSize)(layout,@selector(collectionViewContentSize));
+    if (!isfinite(size->height) || size->height<=0 || !isfinite(size->width) || size->width<=0) return nil;
+    CGRect bounds=CGRectMake(0,0,ceil(size->width),ceil(size->height)+1);
+    return ((id(*)(id,SEL,CGRect))RVHomeOriginalRect)(layout,@selector(layoutAttributesForElementsInRect:),bounds);
+}
+static RVHomePlan *RVHomeBuildPlan(RVHomeState *state,UICollectionViewLayout *layout) {
+    RVHomeMeasure *m=state.measure;
+    state.projection=@"waiting_for_native_layout";
+    if (!m || !state.list || !m.videos || fabs(m.width-RVHomeWidth(state.list))>1) return nil;
+    CGSize size;
+    NSArray *source=RVHomeNativePass(layout,&size);
+    return RVHomeProject(state,m,source,size,NO);
+}
+// During a pinch, only temporarily reposition incoming, offscreen paths.
+// UIKit still owns cell creation, reuse, data source calls and display.
+static NSDictionary *RVHomeMounts(id layout) {
+    if (!NSThread.isMainThread) return nil;
+    RVHomeState *state=RVHomeGet(layout);
+    return state && !state.busy && !state.dirty && state.layout==layout ? state.mounts : nil;
+}
+static NSArray *RVHomeMountedAttributes(NSArray *source,NSDictionary *mounts,CGRect rect) {
+    if (!mounts.count) return source;
+    NSMutableArray *result=[NSMutableArray array];
+    for (UICollectionViewLayoutAttributes *a in source)
+        if (a.representedElementCategory!=UICollectionElementCategoryCell || !mounts[a.indexPath])
+            [result addObject:a];
+    for (UICollectionViewLayoutAttributes *a in mounts.allValues)
+        if (CGRectIntersectsRect(a.frame,rect)) [result addObject:[a copy]];
+    return result;
 }
 static RVHomeState *RVHomeLayoutState(id layout) {
     if (!NSThread.isMainThread) return nil;
@@ -115,16 +147,17 @@ static BOOL RVHomeInstallLayout(void) {
         RVHomeOriginalRect=original;
         return ^id(id layout,CGRect rect) {
             RVHomePlan *plan=RVHomeLayoutState(layout).plan;
-            if (!plan) return ((id(*)(id,SEL,CGRect))original)(layout,sel,rect);
+            NSDictionary *mounts=RVHomeMounts(layout);
+            if (!plan) return RVHomeMountedAttributes(((id(*)(id,SEL,CGRect))original)(layout,sel,rect),mounts,rect);
             NSMutableArray *attrs=[NSMutableArray array];
             for (UICollectionViewLayoutAttributes *a in plan.all)
                 if (CGRectIntersectsRect(a.frame,rect)) [attrs addObject:[a copy]];
-            return attrs;
+            return RVHomeMountedAttributes(attrs,mounts,rect);
         };
     });
     ready &= RVHook(cls,@"layoutAttributesForItemAtIndexPath:",@"@@:@",NO,^id(IMP original,SEL sel) {
         return ^id(id layout,NSIndexPath *path) {
-            UICollectionViewLayoutAttributes *a=RVHomeLayoutState(layout).plan.cells[path];
+            UICollectionViewLayoutAttributes *a=RVHomeMounts(layout)[path] ?: RVHomeLayoutState(layout).plan.cells[path];
             return a ? [a copy] : ((id(*)(id,SEL,id))original)(layout,sel,path);
         };
     });

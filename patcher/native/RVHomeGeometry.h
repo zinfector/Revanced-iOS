@@ -25,6 +25,17 @@ static inline int hcMaxColumns(double width,double minimum) {
 // Phone portrait uses a compact title and avatar rail. Allow 3 tiles
 // starting at 368pt, including the two margins and two inter-item gaps.
 static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112); }
+// 21.39.4's regular compact video rail is 112pt, typically 96pt
+// at full width. Preserve larger bands such as supplemental actions.
+static inline double hcProjectedHeight(double w,double h,double target,int columns) {
+    if (fabs(w-target)<.5) return h;
+    double rail=h-w*.5625;
+    double base=columns==1 ? 96 : 112;
+    if (w>target && rail<111) rail=base;
+    else if (columns==1) rail=fmax(base,rail-16);
+    else rail=fmax(base,rail);
+    return round(rail)+(columns==1 ? ceil(target*.5625*3) : floor(target*.5625*3))/3;
+}
 // On 21.39.4 the native menu is centered 36 points from the trailing
 // edge of both 136pt and 208pt tiles. Test its untransformed footprint.
 static inline int hcMenuCandidate(double trailing,double centerY,double titleY,double w,double h) {

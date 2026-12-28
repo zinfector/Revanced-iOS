@@ -81,6 +81,11 @@ int main(void) {
     CHECK(!hcMetadata(136,89,56,90,16,0,1,&row));
     CHECK(!hcMetadata(136,NAN,56,133,16,0,1,&row));
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
+    CHECK(hcProjectedHeight(440,343.6666667,208,2)==229);
+    CHECK(hcProjectedHeight(440,323.6666667,208,2)==229);
+    CHECK(fabs(hcProjectedHeight(208,229,136,3)-188.3333333)<.001);
+    CHECK(fabs(hcProjectedHeight(208,273,136,3)-232.3333333)<.001);
+    CHECK(fabs(hcProjectedHeight(136,188.3333333,208,2)-229)<.001);
     CHECK(hcWidth(440,4)==0 && hcWidth(24,2)==0 && hcWidth(INFINITY,2)==0);
     CHECK(hcSnap(1,2,.82,1)==2 && hcSnap(1,2,.83,1)==1);
     CHECK(hcSnap(2,2,1.22,1)==1 && hcSnap(2,2,1.21,1)==2);

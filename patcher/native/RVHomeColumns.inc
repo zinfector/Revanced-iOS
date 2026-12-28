@@ -27,6 +27,11 @@
 @property(nonatomic,weak) UICollectionViewLayout *layout;
 @property(atomic,strong) RVHomeMeasure *measure;
 @property(nonatomic,strong) RVHomePlan *plan;
+@property(nonatomic,copy) NSDictionary<NSIndexPath *,UICollectionViewLayoutAttributes *> *mounts;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *,RVHomePlan *> *seenLayouts;
+@property(nonatomic) NSUInteger seenGeneration,previewVideos,enteringVideos,mountedVideos;
+@property(nonatomic) CGFloat seenWidth,endpointError;
+@property(nonatomic) NSUInteger endpointChecks,missingVideos;
 @property(nonatomic,strong) NSMapTable *known;
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
@@ -125,11 +130,12 @@ static RVHomeMeasure *RVHomeMeasureList(RVHomeState *state,int columns) {
 }
 static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point);
 static void RVHomeVerify(RVHomeState *state);
+static NSIndexPath *RVHomeAnchor(UICollectionView *list,CGPoint point);
+#include "RVHomeLayout.inc"
 #include "RVHomeCard.inc"
 #include "RVHomeReflow.inc"
 #include "RVHomeInteractive.inc"
 #include "RVHomePinch.inc"
-#include "RVHomeLayout.inc"
 #include "RVHomeMotion.inc"
 // Keep the preference local to this Home collection. A refresh or a
 // pagination batch gets a fresh mapping after Texture commits its changes.
@@ -225,7 +231,7 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
     if (list.decelerating) [list setContentOffset:list.contentOffset animated:NO];
     NSArray *sections=RVObject(owner,"sectionControllers");
     if (![sections isKindOfClass:NSArray.class] || (NSInteger)sections.count!=list.numberOfSections) return;
-    NSIndexPath *path=RVHomeAnchor(list,point);
+    NSIndexPath *path=s.preview.anchor ?: RVHomeAnchor(list,point);
     if (!path || (NSUInteger)path.section>=sections.count) return;
     id section=sections[path.section];
     __weak id entry=RVHomeEntry(section,(NSUInteger)path.item);
@@ -333,6 +339,10 @@ static void RVHomeAttach(id owner,BOOL changed) {
                                      valueOptions:NSPointerFunctionsStrongMemory];
         for (id object in @[owner,list,s.layout]) objc_setAssociatedObject(object,&RVHomeKey,s,OBJC_ASSOCIATION_RETAIN);
         RVHomeAttachPinch(owner,list);
+    }
+    if (changed && s.seenGeneration!=RVHomeGeneration(owner)) {
+        [s.seenLayouts removeAllObjects];
+        if (s.preview) RVHomeEndPreview(s,NO);
     }
     if (s.measure && (changed || s.generation!=RVHomeGeneration(owner) || fabs(RVHomeWidth(list)-s.measure.width)>.5)) {
         s.dirty=YES;RVHomeQueueSync(s);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // A transient viewport cover bridges the asynchronous Texture measurement.
-// The live cells animate on their presentation layers. Never write temporary
-// frames to the data source or the collection layout.
+// Only the current mounted cells participate in the handoff.
 @interface RVHomeMotion : NSObject
 @property(nonatomic,strong) UIView *cover;
 @property(nonatomic,copy) NSDictionary<NSIndexPath *,NSValue *> *origins;
 @property(nonatomic) CGPoint focus;
 @property(nonatomic) CGSize size;
+@property(nonatomic) BOOL predicted;
 @end
 @implementation RVHomeMotion @end
 
@@ -31,10 +31,13 @@ static void RVHomeBeginMotion(RVHomeState *state,CGPoint point) {
         if (f.size.height>=24) frames[path]=[NSValue valueWithCGRect:f];
     }
     RVHomePreview *preview=state.preview;
+    motion.predicted=preview!=nil;
     if (preview) {
+        [frames removeAllObjects];
         const HCFrame *from=preview.from.bytes,*to=preview.to.bytes;
         for (NSUInteger i=0;i<preview.paths.count;i++) {
-            if (!frames[preview.paths[i]]) continue;
+            UICollectionViewCell *cell=[list cellForItemAtIndexPath:preview.paths[i]];
+            if (!cell || ![preview.cells containsObject:cell]) continue;
             HCFrame f=hcTween(from[i],to[i],preview.fraction);
             frames[preview.paths[i]]=[NSValue valueWithCGRect:CGRectMake(f.x-list.bounds.origin.x,
                 f.y-list.bounds.origin.y,f.w,f.h)];
@@ -64,11 +67,20 @@ static void RVHomeFinishMotion(RVHomeState *s) {
     }
     BOOL reduce=UIAccessibilityIsReduceMotionEnabled();
     NSUInteger moved=0;
+    s.endpointError=0;s.endpointChecks=0;s.missingVideos=0;
     if (!reduce) for (NSIndexPath *path in list.indexPathsForVisibleItems) {
         UICollectionViewCell *cell=[list cellForItemAtIndexPath:path];
         CGRect f=RVHomeViewportFrame(list,path);
         if (!cell || f.size.height<24 || f.size.width<1) continue;
         NSValue *old=motion.origins[path];
+        if (motion.predicted && [s.measure.roles[path] integerValue]==HCVideo) {
+            if (!old) s.missingVideos++;
+            else {
+                CGRect estimate=old.CGRectValue;
+                CGFloat error=hypot(estimate.origin.x-f.origin.x,estimate.origin.y-f.origin.y);
+                s.endpointError=MAX(s.endpointError,error);s.endpointChecks++;
+            }
+        }
         CGPoint center=CGPointMake(CGRectGetMidX(f),CGRectGetMidY(f));
         CGFloat dx=0,dy=0;
         if (old) {

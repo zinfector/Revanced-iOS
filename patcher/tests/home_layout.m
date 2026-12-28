@@ -62,6 +62,7 @@ enum { UICollectionElementCategoryCell=0, UIUserInterfaceLayoutDirectionRightToL
 @property(nonatomic,strong) UICollectionViewLayout *layout;
 @property(nonatomic,strong) RVHomeMeasure *measure;
 @property(nonatomic,strong) RVHomePlan *plan;
+@property(nonatomic,copy) NSDictionary *mounts;
 @property(nonatomic,copy) NSString *stage,*projection;
 @property(nonatomic) BOOL busy,checking,dirty;
 @end
@@ -123,6 +124,39 @@ int main(void) {
         left.frame=CGRectMake(0,0,208,170);[layout prepareLayout];
         assert(state.plan.pairs==2);
         layout.source=@[left,middle];[layout prepareLayout];assert(!state.plan);
+        // The first visible index can be the second or third member of a
+        // row. Predict from all attributes, including offscreen sections.
+        state.measure=nil;state.plan=nil;
+        NSMutableArray *wide=[NSMutableArray array],*narrow=[NSMutableArray array];
+        NSMutableDictionary *roles=[NSMutableDictionary dictionary];
+        CGFloat y=0,z=0;
+        for (NSUInteger i=0;i<12;i++) {
+            if (i==6) { y+=16;z+=16; }
+            UICollectionViewLayoutAttributes *source=cell(i*2,y,440,343.6666666667);
+            roles[source.indexPath]=@(HCVideo);
+            [wide addObject:source];[narrow addObject:cell(i*2,z,136,188.3333333333)];
+            y+=source.frame.size.height;z+=188.3333333333;
+            [wide addObject:cell(i*2+1,y,440,8)];[narrow addObject:cell(i*2+1,z,440,8)];
+            y+=8;z+=8;
+        }
+        m.roles=roles;m.videos=12;m.columns=3;
+        RVHomePlan *ahead=RVHomeProject(state,m,wide,CGSizeMake(440,y),YES);
+        RVHomePlan *settled=RVHomeProject(state,m,narrow,CGSizeMake(440,z),NO);
+        assert(ahead.cells.count==24 && ahead.pairs==8 && settled.pairs==8);
+        for (NSIndexPath *key in settled.cells) {
+            CGRect x=[ahead.cells[key] frame],expected=[settled.cells[key] frame];
+            assert(x.origin.x==expected.origin.x && fabs(x.origin.y-expected.origin.y)<.001);
+        }
+        UICollectionViewLayoutAttributes *off=wide[16],*stage=[off copy];
+        stage.frame=CGRectMake(0,50,440,343);
+        layout.source=wide;state.mounts=@{off.indexPath:stage};
+        assert([layout layoutAttributesForItemAtIndexPath:off.indexPath].frame.origin.y==50);
+        NSUInteger hits=0;
+        for (UICollectionViewLayoutAttributes *item in [layout layoutAttributesForElementsInRect:CGRectMake(0,0,440,400)])
+            if ([item.indexPath isEqual:off.indexPath]) { hits++;assert(item.frame.origin.y==50); }
+        assert(hits==1 && off.frame.origin.y>2000);
+        state.mounts=nil;
+        assert(![layout layoutAttributesForItemAtIndexPath:off.indexPath]);
         puts("Home layout dispatch, frame consistency, RTL and rollback checks passed");
     }
     return 0;
