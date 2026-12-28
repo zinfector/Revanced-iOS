@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Capture-only passive watch trace. Originals, delegates, arguments and return
-// values are never changed; no opaque C++ command or live content is exported.
+// Watch trace and comment preview integration. The preview scroll happens
+// after native presentation. No raw commands or text are exported.
+#include "RVCommentPreview.inc"
 static NSMutableArray *RVDAWatchHistory,*RVDAWatchHooks;
 static NSMutableDictionary *RVDAWatchCounts;
 // Weak controller keys; record only whether its native setter supplied a command.
@@ -57,6 +58,7 @@ static NSDictionary *RVDAWatchReport(void) {
     NSDictionary *vote=RVVoteModelReport();
     return @{@"schema":@2,@"armed":@(RVDAUIDiagnosticsArmed),@"active_watch":@(RVDAWatchActive()),
         @"generation":@(RVDAWatchGeneration),@"counts":RVDAWatchCounts.copy ?: @{},@"history":RVDAWatchHistory.copy ?: @[],@"last_stages":last,
+        @"comment_preview":RVCommentTrace.copy ?: @{},
         @"hooks":RVDAWatchHooks.copy ?: @[],@"settings":settings,@"watch_config_policy":RVVoteFirstLaunchReport(),
         @"vote_model":vote[@"state"] ?: @{},@"vote_counts":vote[@"counts"] ?: @{},
         @"display_ad_counts":display[@"session_events"] ?: @{},@"last_ad_mutation":display[@"structural_element_history"] ?: @[],
@@ -71,6 +73,7 @@ static void RVDAWatchHook(NSString *cls,NSString *selector,NSString *abi,RVRepla
     [RVDAWatchHooks addObject:@{@"class":cls,@"selector":selector,@"installed":@(installed),@"abi":abi}];
 }
 static void RVDAWatchInstall(void) {
+    RVInstallCommentPreview();
     RVDAWatchHook(@"YTPlayerBarController",@"setTimeTitleTapCommand:withButtonType:",@"v@:@i",^id(IMP original,SEL sel) {
         return ^(id controller,id command,int type) {
             ((void(*)(id,SEL,id,int))original)(controller,sel,command,type);
@@ -111,13 +114,25 @@ static void RVDAWatchInstall(void) {
     RVDAWatchHook(@"YTEngagementPanelContainerViewController",@"handleShowEngagementPanelCommand:exitFullscreen:engagementPanelObserver:",@"B@:@B@",^id(IMP original,SEL sel) {
         return ^BOOL(id controller,id command,BOOL exitFullscreen,id observer) {
             BOOL capture=RVDAWatchActive();if (capture) RVDAWatchRecord(@"W09_panel_dispatch",@{@"phase":@"entered",@"command_present":@(command!=nil)});
+            RVCommentTap *tap=NSThread.isMainThread ? RVCommentPending : nil;
+            if (tap) {
+                @try { RVCommentShowCommand(command); }
+                @catch (NSException *exception) { RVCommentFinish(tap,@"command_unavailable"); }
+            }
             BOOL accepted=((BOOL(*)(id,SEL,id,BOOL,id))original)(controller,sel,command,exitFullscreen,observer);
+            if (tap && tap==RVCommentPending && !tap.accepted) {
+                if (accepted && tap.preview) tap.accepted=YES;
+                else RVCommentFinish(tap,accepted ? @"preview_unavailable" : @"panel_rejected");
+            }
             if (capture) RVDAWatchRecord(@"W09_panel_dispatch",@{@"phase":@"returned",@"accepted":@(accepted),@"visible_success_inferred":@NO});return accepted;
         };
     });
     RVDAWatchHook(@"UIWindow",@"sendEvent:",@"v@:@",^id(IMP original,SEL sel) {
         return ^(id window,UIEvent *event) {
             BOOL capture=RVDAWatchActive();
+            if (RVCommentPending.accepted && event.type==UIEventTypeTouches)
+                for (UITouch *touch in event.allTouches) if (touch.phase==UITouchPhaseBegan && touch.window==RVCommentPending.window)
+                    RVCommentFinish(RVCommentPending,@"user_interaction");
             if (capture && event.type==UIEventTypeTouches) for (UITouch *touch in event.allTouches) {
                 if (touch.phase!=UITouchPhaseBegan && touch.phase!=UITouchPhaseEnded && touch.phase!=UITouchPhaseCancelled) continue;
                 UIViewController *watch=(id)RVCurrentWatch;
@@ -142,6 +157,7 @@ static void RVDAWatchInstall(void) {
     RVDAWatchHook(@"ELMTouchCommandPropertiesHandler",@"handleTap",@"v@:",^id(IMP original,SEL sel) {
         return ^(id handler) {
             BOOL capture=RVDAWatchActive();if (capture) RVDAWatchRecord(@"W03_native_tap",@{@"path":@"node",@"phase":@"entered"});
+            RVCommentRememberTap(handler);
             ((void(*)(id,SEL))original)(handler,sel);if (capture) RVDAWatchRecord(@"W03_native_tap",@{@"path":@"node",@"phase":@"returned"});
         };
     });
