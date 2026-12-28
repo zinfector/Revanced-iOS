@@ -98,7 +98,7 @@ static NSString *RVCommentBody(id node) {
     id text=RVObject(node,"attributedText");
     return [text isKindOfClass:NSAttributedString.class] ? RVCommentText([text string]) : nil;
 }
-static CGRect RVCommentFrame(id node, UIWindow *window, BOOL presenting, CGPoint point) {
+static CGRect RVCommentFrame(id node, UIWindow *window, BOOL presenting, const CGPoint *point) {
     if (!window || !RVBool(node,"isNodeLoaded")) return CGRectNull;
     CALayer *layer=RVObject(node,"layer"),*root=window.layer;
     if (![layer isKindOfClass:CALayer.class] || !layer.superlayer) return CGRectNull;
@@ -108,21 +108,22 @@ static CGRect RVCommentFrame(id node, UIWindow *window, BOOL presenting, CGPoint
     CALayer *cursor=layer;
     while (cursor && cursor!=root) {
         if (cursor.hidden || cursor.opacity<.05) return CGRectNull;
-        if (presenting && cursor.masksToBounds && !CGRectContainsPoint(cursor.bounds,[cursor convertPoint:point fromLayer:root]))
+        if (point && cursor.masksToBounds && !CGRectContainsPoint(cursor.bounds,[cursor convertPoint:*point fromLayer:root]))
             return CGRectNull;
         cursor=cursor.superlayer;
     }
     if (cursor!=root) return CGRectNull;
     return [root convertRect:layer.bounds fromLayer:layer];
 }
-static NSString *RVCommentPreviewAtPoint(RVCommentTap *tap) {
+static NSString *RVCommentHitText(RVCommentTap *tap, BOOL presenting) {
     // Resolve only the text actually under the finger, never the adjacent
     // header, another carousel item, or a previously selected preview.
+    CGPoint point=tap.point;
     for (UIView *view=tap.view;view && view!=tap.window;view=view.superview) {
         if ([view isKindOfClass:UICollectionView.class]) break;
         id root=RVObject(view,"asyncdisplaykit_node");
         for (id node in RVCommentTextNodes(root)) {
-            CGRect frame=RVCommentFrame(node,tap.window,YES,tap.point);
+            CGRect frame=RVCommentFrame(node,tap.window,presenting,&point);
             if (CGRectIsEmpty(frame) || !CGRectContainsPoint(CGRectInset(frame,-2,-2),tap.point)) continue;
             NSString *text=RVCommentBody(node);
             if (text.length>=8 && text.length<=4096 && ![text isEqual:@"Comments"]) return text;
@@ -130,6 +131,11 @@ static NSString *RVCommentPreviewAtPoint(RVCommentTap *tap) {
         if ([view isKindOfClass:UICollectionViewCell.class]) break;
     }
     return nil;
+}
+static NSString *RVCommentPreviewAtPoint(RVCommentTap *tap) {
+    // The presentation tree can be detached during a carousel update.
+    // Prefer the displayed frame, then try the still-mounted model tree.
+    return RVCommentHitText(tap,YES) ?: RVCommentHitText(tap,NO);
 }
 // The teaser can advance between the initial touch and handleTap. Scope
 // the temporary snapshot to exactly the recognizer that received that touch.
@@ -281,7 +287,7 @@ static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
     }
     CGFloat bottom=CGRectGetMaxY(viewport)-MIN(94.0,h*.18);
     CGFloat goal=top+(bottom-top)*.22;
-    CGRect text=RVCommentFrame(tap.target,tap.window,NO,CGPointZero);
+    CGRect text=RVCommentFrame(tap.target,tap.window,NO,NULL);
     BOOL visible=[list.indexPathsForVisibleItems containsObject:path];
     BOOL mounted=!CGRectIsEmpty(text) && visible && CGRectIntersectsRect(text,[list convertRect:attr.frame toView:tap.window]);
     BOOL readable=mounted && RVCommentReadable(text.origin.y,text.size.height,top,bottom);
@@ -292,7 +298,7 @@ static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
     RVCommentTrace[@"safe_top"]=@(round(top));RVCommentTrace[@"safe_bottom"]=@(round(bottom));
     RVCommentTrace[@"offset"]=@(round(list.contentOffset.y));
     RVCommentTrace[@"moves"]=@(tap.moves);
-    if (readable && (fabs(text.origin.y-goal)<34 || text.origin.y<top+(bottom-top)*.46 || tap.moves>=2 || finalCheck)) {
+    if (readable && (text.origin.y<top+(bottom-top)*.46 || tap.moves>=2 || finalCheck)) {
         RVCommentStage(@"text_in_view");return;
     }
     if (finalCheck || tap.moves>=3) { RVCommentStage(@"position_unconfirmed");return; }
