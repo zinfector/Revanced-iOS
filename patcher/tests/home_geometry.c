@@ -33,6 +33,16 @@ int main(void) {
     CHECK(fabs(hcPinchFraction(.87,2,3)-.5)<.00001 && hcPinchFraction(1.5,2,3)==1);
     HCFrame mid=hcTween((HCFrame){8,0,208,220},(HCFrame){296,20,136,180},.5);
     CHECK(mid.x==152 && mid.y==10 && mid.w==172 && mid.h==200);
+    for (int i=0;i<=100;i++) {
+        HCFrame start={8,230,208,229},end={296,12,136,188};
+        HCFrame f=hcTween(start,end,i/100.);
+        double dx,dy;
+        double scale=hcMediaTransform(start,f,&dx,&dy);
+        CHECK(fabs(start.x+start.w*(1-scale)/2+dx-f.x)<.00001);
+        CHECK(fabs(start.y+start.h*(1-scale)/2+dy-f.y)<.00001);
+        CHECK(fabs(start.w*.5625*scale-f.w*.5625)<.00001);
+        CHECK(f.h-f.w*.5625>100);
+    }
     CHECK(!hcMetadata(136,89,56,90,16,0,1,&row));
     CHECK(!hcMetadata(136,NAN,56,133,16,0,1,&row));
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);

@@ -7,7 +7,6 @@
 @property(nonatomic,copy) NSDictionary<NSIndexPath *,NSValue *> *origins;
 @property(nonatomic) CGPoint focus;
 @property(nonatomic) CGSize size;
-@property(nonatomic) int oldColumns;
 @end
 @implementation RVHomeMotion @end
 
@@ -24,7 +23,7 @@ static void RVHomeBeginMotion(RVHomeState *state,CGPoint point) {
     UIView *parent=list.superview;
     if (!parent || !list.window || CGRectIsEmpty(list.bounds)) return;
     RVHomeMotion *motion=[RVHomeMotion new];state.motion=motion;
-    motion.oldColumns=RVHomeColumns(list);motion.size=list.bounds.size;
+    motion.size=list.bounds.size;
     motion.focus=CGPointMake(point.x-list.bounds.origin.x,point.y-list.bounds.origin.y);
     NSMutableDictionary *frames=[NSMutableDictionary dictionary];
     for (NSIndexPath *path in list.indexPathsForVisibleItems) {
@@ -71,28 +70,22 @@ static void RVHomeFinishMotion(RVHomeState *s) {
         if (!cell || f.size.height<24 || f.size.width<1) continue;
         NSValue *old=motion.origins[path];
         CGPoint center=CGPointMake(CGRectGetMidX(f),CGRectGetMidY(f));
-        CGFloat dx=0,dy=0,scale=1;
+        CGFloat dx=0,dy=0;
         if (old) {
             CGRect from=old.CGRectValue;
             dx=CGRectGetMidX(from)-center.x;dy=CGRectGetMidY(from)-center.y;
-            scale=MAX(.32,MIN(3.3,from.size.width/f.size.width));
         } else {
             dx=(motion.focus.x-center.x)*.28;dy=(motion.focus.y-center.y)*.28;
-            scale=motion.oldColumns<RVHomeColumns(list) ? .76 : 1.14;
         }
         CABasicAnimation *position=[CABasicAnimation animationWithKeyPath:@"position"];
         position.additive=YES;position.fromValue=[NSValue valueWithCGPoint:CGPointMake(dx,dy)];
         position.toValue=[NSValue valueWithCGPoint:CGPointZero];
-        CABasicAnimation *zoom=[CABasicAnimation animationWithKeyPath:@"transform"];
-        CGFloat vertical=old ? MAX(.32,MIN(3.3,old.CGRectValue.size.height/f.size.height)) : scale;
-        zoom.fromValue=[NSValue valueWithCATransform3D:CATransform3DMakeScale(scale,vertical,1)];
-        zoom.toValue=[NSValue valueWithCATransform3D:CATransform3DIdentity];
         CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
         fade.fromValue=old ? @.82 : @0;fade.toValue=@(cell.layer.opacity);
         CAAnimationGroup *group=[CAAnimationGroup animation];
         group.duration=.32;group.timingFunction=[CAMediaTimingFunction functionWithControlPoints:.2 :.75 :.2 :1];
-        position.duration=zoom.duration=.32;fade.duration=.2;
-        group.animations=@[position,zoom,fade];
+        position.duration=.32;fade.duration=.2;
+        group.animations=@[position,fade];
         [cell.layer addAnimation:group forKey:@"RVPort.Home.spread"];moved++;
     }
     s.animatedCards=moved;

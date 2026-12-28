@@ -2,6 +2,7 @@
 // Style only mounted, validated Home tiles. Keep the original image node,
 // its gesture handlers, the metadata and the overflow control in the cell.
 static char RVHomeCardKey;
+static void RVHomeReleaseCaption(UICollectionViewCell *cell);
 @interface RVHomeCardStyle : NSObject
 @property(nonatomic,weak) id root,titleNode,channelNode;
 @property(nonatomic,weak) CALayer *avatar,*title,*channel,*menu;
@@ -156,7 +157,7 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
 static void RVHomeStyleCards(RVHomeState *s) {
     UICollectionView *list=s.list;
     if (!s || s.styling || !NSThread.isMainThread || !list.window) return;
-    if (!s.measure || !s.plan || s.dirty || s.busy) return;
+    if (!s.measure || !s.plan || s.dirty || s.busy || s.preview) return;
     s.styling=YES;
     [CATransaction begin];[CATransaction setDisableActions:YES];
     @try {
@@ -186,6 +187,7 @@ static void RVHomeInstallCardLayout(void) {
     // receives the next layout callback. Release overrides on the old node.
     RVHook(@"_ASCollectionViewCell",@"prepareForReuse",@"v@:",NO,^id(IMP original,SEL sel) {
         return ^(UICollectionViewCell *cell) {
+            RVHomeReleaseCaption(cell);
             if (objc_getAssociatedObject(cell,&RVHomeCardKey)) {
                 [CATransaction begin];[CATransaction setDisableActions:YES];
                 RVHomeUnstyle(cell);[CATransaction commit];

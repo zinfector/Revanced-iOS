@@ -33,7 +33,7 @@
 @property(nonatomic) NSUInteger lastVideoCount;
 @property(nonatomic,strong) RVHomeMotion *motion;
 @property(nonatomic,strong) RVHomePreview *preview;
-@property(nonatomic) NSUInteger movedMenus,previewSteps;
+@property(nonatomic) NSUInteger movedMenus,previewSteps,liveLabels;
 @property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
 @property(nonatomic,copy) NSString *cardStage;
 @property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *styled;
@@ -120,11 +120,12 @@ static RVHomeMeasure *RVHomeMeasureList(RVHomeState *state,int columns) {
 }
 static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGPoint point);
 static void RVHomeVerify(RVHomeState *state);
+#include "RVHomeCard.inc"
+#include "RVHomeReflow.inc"
 #include "RVHomeInteractive.inc"
 #include "RVHomePinch.inc"
 #include "RVHomeLayout.inc"
 #include "RVHomeMotion.inc"
-#include "RVHomeCard.inc"
 // Keep the preference local to this Home collection. A refresh or a
 // pagination batch gets a fresh mapping after Texture commits its changes.
 static void RVHomeRemeasure(RVHomeState *state,RVHomeMeasure *measure) {

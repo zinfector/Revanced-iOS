@@ -58,6 +58,14 @@ static inline double hcPinchFraction(double scale,int current,int maximum) {
 static inline HCFrame hcTween(HCFrame a,HCFrame b,double p) {
     return (HCFrame){a.x+(b.x-a.x)*p,a.y+(b.y-a.y)*p,a.w+(b.w-a.w)*p,a.h+(b.h-a.h)*p};
 }
+// Transform around the layer center. Matching the top edge keeps the media
+// directly above the separately typeset caption at every gesture fraction.
+static inline double hcMediaTransform(HCFrame a,HCFrame f,double *dx,double *dy) {
+    double ratio=f.w/a.w;
+    *dx=f.x+f.w*.5-a.x-a.w*.5;
+    *dy=f.y+a.h*ratio*.5-a.y-a.h*.5;
+    return ratio;
+}
 static inline int hcSnap(int current,int maximum,double scale,int ended) {
     if (!ended || !isfinite(scale) || scale<=0 || current<1 || current>3 ||
         maximum<1 || maximum>3) return current;

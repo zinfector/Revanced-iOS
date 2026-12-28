@@ -3,7 +3,7 @@
 // direction, then interpolate on each scale update without remeasuring.
 @interface RVHomePreview : NSObject
 @property(nonatomic,strong) NSArray<NSIndexPath *> *paths;
-@property(nonatomic,strong) NSData *from,*to;
+@property(nonatomic,strong) NSData *from,*to,*roles;
 @property(nonatomic) int destination;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) NSUInteger generation;
@@ -19,10 +19,13 @@ static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
         CALayer *layer=cell.layer;
         CALayer *shown=layer.presentationLayer;
         CATransform3D start=shown ? shown.transform : layer.transform;
+        RVHomeReleaseCaption(cell);
         [layer removeAnimationForKey:@"RVPort.Home.pinch"];
         if (!springBack || !cell.window || UIAccessibilityIsReduceMotionEnabled()) continue;
         CABasicAnimation *back=[CABasicAnimation animationWithKeyPath:@"transform"];
-        back.fromValue=[NSValue valueWithCATransform3D:start];
+        // The title becomes native again here. Only translate its return,
+        // so cancellation never zooms or distorts the type.
+        back.fromValue=[NSValue valueWithCATransform3D:CATransform3DMakeTranslation(start.m41,start.m42,0)];
         back.toValue=[NSValue valueWithCATransform3D:layer.transform];
         back.duration=.18;back.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         [layer addAnimation:back forKey:@"RVPort.Home.return"];
@@ -79,7 +82,7 @@ static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint f
         to[i].y+=y;
         if (rtl) to[i].x=width-to[i].x-to[i].w;
     }
-    RVHomePreview *p=[RVHomePreview new];p.from=old;p.to=target;p.paths=paths;
+    RVHomePreview *p=[RVHomePreview new];p.from=old;p.to=target;p.paths=paths;p.roles=roles;
     p.generation=RVHomeGeneration(s.owner);p.destination=destination;p.cells=[NSHashTable weakObjectsHashTable];
     return p;
 }
@@ -91,6 +94,7 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
     int columns=RVHomeColumns(list);
     CGFloat fraction=hcPinchFraction(scale,columns,RVHomeMaxColumns(list));
     int destination=columns+(scale<1 ? 1 : -1);
+    [CATransaction begin];[CATransaction setDisableActions:YES];
     @try {
         if (s.preview && (s.preview.destination!=destination || s.preview.generation!=RVHomeGeneration(s.owner)))
             RVHomeEndPreview(s,NO);
@@ -100,23 +104,31 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
         if (!p) return;
         p.fraction=fraction;
         const HCFrame *from=p.from.bytes,*to=p.to.bytes;
+        const HCItem *items=p.roles.bytes;
+        NSUInteger live=0;
         for (NSUInteger i=0;i<p.paths.count;i++) {
             UICollectionViewCell *cell=[list cellForItemAtIndexPath:p.paths[i]];
             if (!cell || from[i].h<18) continue;
+            [p.cells addObject:cell];
             HCFrame f=hcTween(from[i],to[i],fraction);
-            CATransform3D t=CATransform3DMakeScale(f.w/from[i].w,f.h/from[i].h,1);
-            t.m41=f.x+f.w*.5-from[i].x-from[i].w*.5;
-            t.m42=f.y+f.h*.5-from[i].y-from[i].h*.5;
+            RVHomeCaption *caption=objc_getAssociatedObject(cell,&RVHomeCaptionKey);
+            if (items[i].role==HCVideo && !caption) caption=RVHomeMakeCaption(list,cell,p.paths[i]);
+            if (caption) { RVHomeLayoutCaption(caption,f);live++; }
+            double dx,dy;
+            CGFloat ratio=hcMediaTransform(from[i],f,&dx,&dy);
+            CATransform3D t=CATransform3DMakeScale(ratio,ratio,1);
+            t.m41=dx;t.m42=dy;
             NSValue *value=[NSValue valueWithCATransform3D:t];
             CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"transform"];
             hold.fromValue=value;hold.toValue=value;hold.duration=1;hold.speed=0;
             hold.fillMode=kCAFillModeBoth;hold.removedOnCompletion=NO;
             [cell.layer removeAnimationForKey:@"RVPort.Home.return"];
             [cell.layer addAnimation:hold forKey:@"RVPort.Home.pinch"];
-            [p.cells addObject:cell];
         }
+        s.liveLabels=live;
         s.previewSteps++;
     } @catch (NSException *ex) { RVHomeEndPreview(s,YES); }
+    @finally { [CATransaction commit]; }
 }
 static void RVHomeGestureEnded(UICollectionView *list,BOOL commit) {
     RVHomeState *s=RVHomeGet(list);RVHomePreview *p=s.preview;
