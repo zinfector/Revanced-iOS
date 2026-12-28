@@ -2,10 +2,72 @@
 // One recognizer per Home collection. A completed two-finger pinch can
 // request one change. Tracking never resizes cells under the user's fingers.
 static const void *RVHomePinchKey=&RVHomePinchKey;
+// Use the original pair of touches throughout a pinch. UIKit's standard
+// pinch only starts reporting after its own recognition threshold.
+@interface RVHomeSpanGesture : UIGestureRecognizer
+@property(nonatomic,strong) UITouch *fingerA,*fingerB;
+@property(nonatomic) CGFloat initialSpan,span,speed;
+@property(nonatomic) NSTimeInterval sampled;
+@property(nonatomic) CFTimeInterval movementTime;
+@end
+@implementation RVHomeSpanGesture
+- (CGFloat)distance {
+    UIWindow *window=self.view.window;
+    if (!window || !self.fingerA || !self.fingerB) return 0;
+    CGPoint a=[self.fingerA locationInView:window],b=[self.fingerB locationInView:window];
+    return hypot(a.x-b.x,a.y-b.y);
+}
+- (void)abortPair {
+    self.state=self.state==UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) {
+        if (!self.fingerA) self.fingerA=touch;
+        else if (!self.fingerB) self.fingerB=touch;
+        else { [self abortPair];return; }
+    }
+    if (!self.fingerB) return;
+    self.initialSpan=[self distance];self.span=self.initialSpan;self.sampled=event.timestamp;
+    RVHomeState *s=RVHomeGet(self.view);s.pinchPairs++;
+    if (self.initialSpan<10) [self abortPair];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!self.fingerB) return;
+    CGFloat span=[self distance];
+    if (span<=0 || !isfinite(span)) return;
+    NSTimeInterval dt=event.timestamp-self.sampled;
+    if (dt>0) {
+        CGFloat speed=(span-self.span)/MAX(dt,.004);
+        self.speed=dt>.09 || speed*self.speed<=0 ? speed : .65*speed+.35*self.speed;
+        self.sampled=event.timestamp;
+    }
+    self.span=span;
+    if (self.state==UIGestureRecognizerStatePossible) {
+        if (!hcPinchStarts(self.initialSpan,span)) return;
+        self.movementTime=CACurrentMediaTime();
+        self.state=UIGestureRecognizerStateBegan;
+    } else self.state=UIGestureRecognizerStateChanged;
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.state==UIGestureRecognizerStatePossible) { [self abortPair];return; }
+    CGFloat span=[self distance];
+    if (span>0 && isfinite(span)) self.span=span;
+    self.state=UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self abortPair];
+}
+- (void)reset {
+    [super reset];
+    self.fingerA=nil;self.fingerB=nil;
+    self.initialSpan=0;self.span=0;self.speed=0;self.sampled=0;self.movementTime=0;
+}
+@end
+
 @interface RVHomePinchTarget : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) id owner;
 @property(nonatomic,weak) UICollectionView *list;
-@property(nonatomic,weak) UIPinchGestureRecognizer *recognizer;
+@property(nonatomic,weak) RVHomeSpanGesture *recognizer;
 @property(nonatomic) BOOL armed;
 @property(nonatomic) int columns;
 @property(nonatomic) int maximum;
@@ -16,29 +78,18 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
 @property(nonatomic,weak) CADisplayLink *commitLink;
 @property(nonatomic,weak) RVHomeState *pending;
 @property(nonatomic) CFTimeInterval deadline,lastFrame,sampledAt;
-@property(nonatomic) CGFloat releaseY,lastSpan,lastScale,spanVelocity;
+@property(nonatomic) CGFloat releaseY,lastSpan,spanVelocity;
 @property(nonatomic) int destination;
 @property(nonatomic) BOOL retriedPreview;
 @property(nonatomic,weak) CALayer *probe;
-@property(nonatomic) CGFloat previousWidth,progress,initialSpan,touchSpan;
-@property(nonatomic,weak) UITouch *firstTouch;
+@property(nonatomic) CGFloat previousWidth,progress,initialSpan;
 @end
 
 @implementation RVHomePinchTarget
-- (CGFloat)span {
-    UIPinchGestureRecognizer *g=self.recognizer;
-    UIWindow *window=self.list.window;
-    if (!window || g.numberOfTouches!=2) return 0;
-    CGPoint a=[g locationOfTouch:0 inView:window],b=[g locationOfTouch:1 inView:window];
-    return hypot(a.x-b.x,a.y-b.y);
-}
 - (void)samplePinch {
-    CGFloat span=[self span];
-    if (span<=0 || !isfinite(span)) return;
-    UIPinchGestureRecognizer *g=self.recognizer;
-    CGFloat speed=g.velocity*self.initialSpan;
-    self.spanVelocity=isfinite(speed) ? speed : 0;
-    self.lastSpan=span;self.lastScale=g.scale;self.sampledAt=CACurrentMediaTime();
+    RVHomeSpanGesture *g=self.recognizer;
+    self.spanVelocity=g.speed;
+    self.lastSpan=g.span;self.sampledAt=CACurrentMediaTime();
 }
 - (void)advanceAt:(CFTimeInterval)now force:(BOOL)force touch:(BOOL)touch {
     // The recognizer reports a reliable span in its touch callback. Between
@@ -57,6 +108,8 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     RVHomePreviewScale(self.list,hcPreviewScale(next),self.focus);
     self.progress=state.preview ? next : 0;
     if (state.preview && dt>0 && next!=previous) {
+        if (state.firstPreviewMS<0 && state.preview.cells.count)
+            state.firstPreviewMS=1000*(CACurrentMediaTime()-self.recognizer.movementTime);
         if (touch) state.touchUpdates++;
         state.lastInteractiveFraction=next;
         state.preview.velocity=(fabs(next)-fabs(previous))/dt;
@@ -103,7 +156,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
 // Read the previous display frame before applying the next scale.
 - (void)trackFrame:(CADisplayLink *)link {
     UICollectionView *list=self.list;
-    UIPinchGestureRecognizer *gesture=self.recognizer;
+    RVHomeSpanGesture *gesture=self.recognizer;
     RVHomeState *state=RVHomeGet(list);
     if (!self.armed || !list.window || gesture.view!=list || !state ||
         (gesture.state!=UIGestureRecognizerStateBegan && gesture.state!=UIGestureRecognizerStateChanged)) {
@@ -145,9 +198,20 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     if (!list || gesture!=self.recognizer || !self.owner || touch.window!=list.window) return NO;
     if (self.armed) { self.armed=NO;RVHomeGestureEnded(list,NO);return NO; }
     if (touch.type!=UITouchTypeDirect) return NO;
+    RVHomeState *s=RVHomeGet(list);
     UIView *view=touch.view;
+    BOOL inlineVideo=NO;
+    for (UIView *ancestor=view;ancestor && ancestor!=list;ancestor=ancestor.superview) {
+        if (RVHomeWatchHost(ancestor) ||
+            [ancestor isKindOfClass:NSClassFromString(@"YTElementsInlineMutedPlaybackView")]) {
+            inlineVideo=YES;break;
+        }
+    }
     for (;view && view!=list;view=view.superview) {
-        if ([view isKindOfClass:UIControl.class]) return NO;
+        NSString *name=NSStringFromClass(view.class);
+        if ([view isKindOfClass:UIControl.class] || [name containsString:@"Scrubber"] ||
+            [name containsString:@"Button"] || [name containsString:@"ActionSheet"] ||
+            [name containsString:@"PlaybackAudioIcon"]) { s.controlExclusions++;return NO; }
         if ([view isKindOfClass:UIScrollView.class]) {
             UIScrollView *nested=(UIScrollView *)view;
             UIEdgeInsets inset=nested.adjustedContentInset;
@@ -155,20 +219,10 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
                 nested.contentSize.width+inset.left+inset.right>nested.bounds.size.width+1 ||
                 nested.maximumZoomScale>nested.minimumZoomScale)) return NO;
         }
-        NSString *name=NSStringFromClass(view.class);
-        if ([name containsString:@"PlayerView"] || [name containsString:@"Overlay"] ||
-            [name containsString:@"Scrubber"] || [name containsString:@"Button"] ||
-            [name containsString:@"ActionSheet"]) return NO;
+        if (!inlineVideo && ([name containsString:@"PlayerView"] || [name containsString:@"Overlay"])) return NO;
     }
     if (view!=list) return NO;
-    UITouch *first=self.firstTouch;
-    if (!first || first==touch || first.phase==UITouchPhaseEnded || first.phase==UITouchPhaseCancelled ||
-        first.window!=touch.window) {
-        self.firstTouch=touch;self.touchSpan=0;
-    } else {
-        CGPoint a=[first locationInView:list.window],b=[touch locationInView:list.window];
-        self.touchSpan=hypot(a.x-b.x,a.y-b.y);self.firstTouch=nil;
-    }
+    if (inlineVideo) s.inlineTouches++;
     return YES;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
@@ -185,7 +239,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     return gesture==self.recognizer && list && (other==list.panGestureRecognizer ||
         (list.window && other==objc_getAssociatedObject(list.window,RVGestureKey)));
 }
-- (void)pinch:(UIPinchGestureRecognizer *)gesture {
+- (void)pinch:(RVHomeSpanGesture *)gesture {
     UICollectionView *list=self.list;
     id owner=self.owner;
     if (!owner || !list || gesture!=self.recognizer || gesture.view!=list || !list.window) {
@@ -195,8 +249,11 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     if (settings.numberOfTouches>=3 || settings.state==UIGestureRecognizerStateBegan ||
         settings.state==UIGestureRecognizerStateChanged) { self.armed=NO;RVHomeGestureEnded(list,NO);return; }
     if (gesture.state==UIGestureRecognizerStateBegan) {
+        if (self.pending) self.pending.interruptedSnaps++;
         [self.trackingLink invalidate];[self.commitLink invalidate];self.pending=nil;self.probe=nil;
         RVHomeState *state=RVHomeGet(list);
+        state.pinchStarts++;state.recognitionMS=1000*(CACurrentMediaTime()-gesture.movementTime);
+        state.firstPreviewMS=-1;state.planMS=-1;
         RVHomeEndPreview(state,NO);
         self.columns=RVHomeColumns(list);
         self.maximum=RVHomeMaxColumns(list);
@@ -208,11 +265,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         self.armed=gesture.numberOfTouches==2 && CGRectContainsPoint(list.bounds,self.focus) &&
             self.columns>=1 && self.columns<=self.maximum;
         if (self.armed) {
-            CGFloat span=[self span];
-            CGFloat baseline=span/MAX(.01,gesture.scale);
-            self.initialSpan=self.touchSpan>10 && fabs(self.touchSpan-baseline)<40 ? self.touchSpan : baseline;
-            self.touchSpan=0;self.progress=0;
-            self.lastSpan=0;self.lastScale=0;self.spanVelocity=0;self.sampledAt=0;
+            self.initialSpan=gesture.initialSpan;self.progress=0;
             [self samplePinch];
             state.lastInteractiveFraction=0;
             self.lastFrame=self.sampledAt-1./90;
@@ -242,19 +295,11 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         self.generation!=[(RVAdDisplayState *)objc_getAssociatedObject(owner,RVAdDisplayKey) generation]) {
         RVHomeGestureEnded(list,NO);return;
     }
-    // UIKit can lift a finger before .ended. Use the last two-touch span
-    // and include any final scale delta since that sample on a quick flick.
-    CGFloat span=self.lastSpan;
+    CGFloat span=gesture.span;
     CGFloat age=CACurrentMediaTime()-self.sampledAt;
-    if (self.lastScale>0 && gesture.scale>0 && gesture.scale!=1 && isfinite(gesture.scale))
-        span*=gesture.scale/self.lastScale;
-    if (age<=.09 && isfinite(gesture.velocity) && fabs(gesture.velocity)>0 &&
-        (self.spanVelocity==0 || fabs(span-self.lastSpan)>.5))
-        self.spanVelocity=gesture.velocity*self.initialSpan;
     CGFloat travel=hcTravel(self.initialSpan,span,self.columns,self.maximum);
     CGFloat speed=self.initialSpan>0 ? self.spanVelocity/hcTravelDistance(self.initialSpan,travel<0) : 0;
-    int next=self.lastSpan>0 ? hcRelease(self.columns,self.maximum,travel,speed,age)
-        : hcSnap(self.columns,self.maximum,gesture.scale,1);
+    int next=hcRelease(self.columns,self.maximum,travel,speed,age);
     RVHomeState *state=RVHomeGet(list);
     state.releaseTravel=travel;state.releaseVelocity=age<=.09 ? speed : 0;state.snapTarget=next;
     if (next!=self.columns && fabs(travel)<.5) state.flicks++;
@@ -282,13 +327,13 @@ static void RVHomeAttachPinch(id owner,UICollectionView *list) {
         target.armed=NO;
         [target.trackingLink invalidate];
         [target.commitLink invalidate];
-        UIPinchGestureRecognizer *old=target.recognizer;
+        RVHomeSpanGesture *old=target.recognizer;
         if (old.view==list) [list removeGestureRecognizer:old];
         objc_setAssociatedObject(list,RVHomePinchKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (!RVHomeEligible(owner,list)) return;
     target=[RVHomePinchTarget new];target.owner=owner;target.list=list;
-    UIPinchGestureRecognizer *pinch=[[UIPinchGestureRecognizer alloc] initWithTarget:target action:@selector(pinch:)];
+    RVHomeSpanGesture *pinch=[[RVHomeSpanGesture alloc] initWithTarget:target action:@selector(pinch:)];
     pinch.delegate=target;pinch.delaysTouchesBegan=NO;pinch.delaysTouchesEnded=NO;
     target.recognizer=pinch;
     objc_setAssociatedObject(list,RVHomePinchKey,target,OBJC_ASSOCIATION_RETAIN_NONATOMIC);

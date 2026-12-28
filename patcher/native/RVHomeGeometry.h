@@ -91,6 +91,11 @@ static inline int hcMetadata(double width,double titleY,double channelX,double c
     out->font=width<160 ? 12 : 14;
     return 1;
 }
+// Measure separation, not centroid motion. A parallel two-finger scroll
+// must not start zooming. Keep this independent of the release threshold.
+static inline int hcPinchStarts(double initial,double span) {
+    return isfinite(initial) && isfinite(span) && initial>=10 && span>0 && fabs(span-initial)>=3;
+}
 // Signed progress from the change in two-finger distance. Give a close
 // pinch enough travel for multiple visible frames, even at high velocity.
 static inline double hcTravelDistance(double start,int inward) {

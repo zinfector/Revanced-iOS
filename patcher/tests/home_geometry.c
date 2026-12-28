@@ -32,6 +32,9 @@ int main(void) {
     CHECK(hcPinchFraction(.7,3,3)==0 && hcPinchFraction(1.2,1,3)==0);
     CHECK(fabs(hcPinchFraction(.91,2,3)-.5)<.00001 && hcPinchFraction(1.5,2,3)==1);
     CHECK(hcPinchFraction(.82,1,3)==1 && hcPinchFraction(1.22,3,3)==1);
+    CHECK(!hcPinchStarts(0,100) && !hcPinchStarts(100,NAN) && !hcPinchStarts(100,0));
+    CHECK(!hcPinchStarts(120,120) && !hcPinchStarts(120,122.9) && !hcPinchStarts(120,117.1));
+    CHECK(hcPinchStarts(120,117) && hcPinchStarts(120,123));
     CHECK(hcTravel(100,99,1,3)<0 && hcTravel(100,82,1,3)>-.4);
     CHECK(hcTravel(100,101,1,3)==0 && hcTravel(100,99,3,3)==0);
     CHECK(hcTravel(100,71,1,3)==-.5 && hcTravel(100,129,2,3)==.5);

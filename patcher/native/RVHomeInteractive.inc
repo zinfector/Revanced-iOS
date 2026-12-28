@@ -65,8 +65,11 @@ static NSDictionary *RVHomeFitRows(RVHomeState *s,RVHomeMeasure *m,RVHomePlan *s
     CGFloat delta=target.cells[anchor].frame.origin.y-start.cells[anchor].frame.origin.y;
     CGRect band=CGRectInset(CGRectOffset(viewport,0,delta),0,-viewport.size.height*.55);
     NSMutableDictionary *heights=[NSMutableDictionary dictionary];
+    // This runs on the main thread. Leave time for the preview's first
+    // frame and use projected heights for the rest of the viewport.
+    CFTimeInterval deadline=CACurrentMediaTime()+.003;
     for (UICollectionViewLayoutAttributes *a in target.all) {
-        if (heights.count>=24) break;
+        if (heights.count>=24 || CACurrentMediaTime()>=deadline) break;
         if (a.representedElementCategory!=UICollectionElementCategoryCell ||
             [m.roles[a.indexPath] integerValue]!=HCVideo || !CGRectIntersectsRect(band,a.frame)) continue;
         @autoreleasepool {
@@ -95,6 +98,11 @@ static NSDictionary *RVHomeFitRows(RVHomeState *s,RVHomeMeasure *m,RVHomePlan *s
     }
     return heights;
 }
+static BOOL RVHomeSamePaths(RVHomePlan *a,RVHomePlan *b) {
+    if (a.cells.count!=b.cells.count) return NO;
+    for (NSIndexPath *path in a.cells) if (!b.cells[path]) return NO;
+    return YES;
+}
 static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint focus) {
     UICollectionView *list=s.list;
     int current=RVHomeColumns(list);
@@ -102,18 +110,30 @@ static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint f
     NSUInteger generation=RVHomeGeneration(s.owner);
     NSIndexPath *anchor=RVHomeAnchor(list,focus);
     if (!anchor || s.busy || s.mounts.count || (current>1 && !s.plan)) return nil;
-    RVHomeMeasure *m=RVHomeMeasureList(s,destination);
+    RVHomeMeasure *m=nil;
+    if (s.measure && s.generation==generation && fabs(s.measure.width-width)<.25) {
+        // Classification is independent of the destination width.
+        m=[RVHomeMeasure new];m.columns=destination;m.width=width;
+        m.roles=s.measure.roles;m.videos=s.measure.videos;
+    } else m=RVHomeMeasureList(s,destination);
     if (!m || !m.videos) return nil;
 
     // Read the same unprojected pass used by prepareLayout. The current
     // compact frames already share rows and must never be packed again.
-    CGSize size;
+    CGSize size=CGSizeZero;
     NSArray *source=nil;
-    s.busy=YES;
-    @try { source=RVHomeNativePass(s.layout,&size); }
-    @finally { s.busy=NO; }
-    if (!source.count || source.count>20000) return nil;
     RVHomePlan *start=s.plan;
+    if (!s.seenLayouts || s.seenGeneration!=generation || fabs(width-s.seenWidth)>.25) {
+        s.seenLayouts=[NSMutableDictionary dictionary];s.seenGeneration=generation;s.seenWidth=width;
+    }
+    RVHomePlan *target=s.seenLayouts[@(destination)];
+    if (target && current!=1 && !RVHomeSamePaths(start,target)) target=nil;
+    if (current==1 || !target) {
+        s.busy=YES;
+        @try { source=RVHomeNativePass(s.layout,&size); }
+        @finally { s.busy=NO; }
+        if (!source.count || source.count>20000) return nil;
+    }
     if (current==1) {
         NSMutableDictionary *cells=[NSMutableDictionary dictionary];
         for (UICollectionViewLayoutAttributes *a in source)
@@ -121,14 +141,10 @@ static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint f
         start=[RVHomePlan new];start.cells=cells;start.size=size;
     }
     if (!start.cells[anchor]) return nil;
-    if (!s.seenLayouts || s.seenGeneration!=generation || fabs(width-s.seenWidth)>.25) {
-        s.seenLayouts=[NSMutableDictionary dictionary];s.seenGeneration=generation;s.seenWidth=width;
-    }
     s.seenLayouts[@(current)]=start;
-    RVHomePlan *target=s.seenLayouts[@(destination)];
     s.measuredHeights=0;
-    if (!target || target.cells.count!=start.cells.count ||
-        ![[NSSet setWithArray:target.cells.allKeys] isEqualToSet:[NSSet setWithArray:start.cells.allKeys]]) {
+    if (current==1 && target && !RVHomeSamePaths(start,target)) target=nil;
+    if (!target) {
         target=RVHomeProject(s,m,source,size,YES);
         if (target.cells[anchor]) {
             @try { m.heights=RVHomeFitRows(s,m,start,target,anchor); }
@@ -195,7 +211,9 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
             RVHomeEndPreview(s,NO);
         if (fraction<=0) { RVHomeEndPreview(s,NO);return; }
         if (!s.preview) {
+            CFTimeInterval began=CACurrentMediaTime();
             s.preview=RVHomePreviewPlan(s,destination,focus);
+            s.planMS=1000*(CACurrentMediaTime()-began);
             if (s.preview.mounts.count) {
                 s.mounts=s.preview.mounts;
                 [s.layout invalidateLayout];

@@ -54,6 +54,8 @@
 @property(nonatomic) NSUInteger advancingSteps,returningSteps;
 @property(nonatomic) NSUInteger flicks,completedSnaps,expiredSnaps;
 @property(nonatomic) NSUInteger touchUpdates,previewRetries,settleSteps;
+@property(nonatomic) NSUInteger pinchPairs,pinchStarts,inlineTouches,controlExclusions,interruptedSnaps;
+@property(nonatomic) CGFloat recognitionMS,firstPreviewMS,planMS;
 @property(nonatomic) CGFloat lastInteractiveFraction;
 @property(nonatomic) CGFloat releaseTravel,releaseVelocity;
 @property(nonatomic) int snapTarget;
