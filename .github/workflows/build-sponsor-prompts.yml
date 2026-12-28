@@ -9,10 +9,8 @@ permissions:
 
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     defaults:
       run:
         working-directory: patcher
@@ -23,7 +21,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14'
-      - name: Build ARM64 iOS payload with established Xcode toolchain
+      - name: Build ARM64 iOS payload with the runner's Xcode toolchain
         run: python build.py
       - name: Test Home feed hooks on macOS
         run: python -m unittest discover -s tests -p test_feed_ads.py -v
