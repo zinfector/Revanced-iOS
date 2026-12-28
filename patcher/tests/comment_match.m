@@ -22,6 +22,20 @@ int main(void) {
         assert(!RVCommentUniqueRow(preview,rows,&duplicate) && duplicate);
         assert(!RVCommentUniqueRow(nil,rows,&duplicate));
         assert(!RVCommentText(nil));
+        assert(RVCommentSameText(body,RVCommentText(@"A long example about the city... Read more")));
+        assert(RVCommentSameText(body,RVCommentText(@"A long example about the city…")));
+        assert(RVCommentSameText(@"An example",RVCommentText(@"\u200eAn ex\u200bample\u200f")));
+        assert(!RVCommentSameText(body,@"A long example"));
+        assert(!RVCommentSameText(body,@"A long example about the countryside"));
+        assert(RVCommentOffset(300,920,505,-10,2000)==715);
+        assert(RVCommentOffset(300,100,505,-10,2000)==-10);
+        assert(RVCommentOffset(300,920,505,-10,400)==400);
+        assert(RVCommentOffset(0,120,505,-10,-12)==-10);
+        assert(!RVCommentReadable(872,54,420,860));
+        assert(!RVCommentReadable(419,70,425,860));
+        assert(!RVCommentReadable(844,100,425,860));
+        assert(RVCommentReadable(505,800,425,860));
+        assert(RVCommentReadable(840,18,425,860));
         puts("Comment preview matching checks passed");
     }
     return 0;

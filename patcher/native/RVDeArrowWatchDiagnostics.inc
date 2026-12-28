@@ -59,6 +59,7 @@ static NSDictionary *RVDAWatchReport(void) {
     return @{@"schema":@2,@"armed":@(RVDAUIDiagnosticsArmed),@"active_watch":@(RVDAWatchActive()),
         @"generation":@(RVDAWatchGeneration),@"counts":RVDAWatchCounts.copy ?: @{},@"history":RVDAWatchHistory.copy ?: @[],@"last_stages":last,
         @"comment_preview":RVCommentTrace.copy ?: @{},
+        @"previous_previews":RVCommentHistory.copy ?: @[],
         @"hooks":RVDAWatchHooks.copy ?: @[],@"settings":settings,@"watch_config_policy":RVVoteFirstLaunchReport(),
         @"vote_model":vote[@"state"] ?: @{},@"vote_counts":vote[@"counts"] ?: @{},
         @"display_ad_counts":display[@"session_events"] ?: @{},@"last_ad_mutation":display[@"structural_element_history"] ?: @[],
@@ -121,7 +122,7 @@ static void RVDAWatchInstall(void) {
             }
             BOOL accepted=((BOOL(*)(id,SEL,id,BOOL,id))original)(controller,sel,command,exitFullscreen,observer);
             if (tap && tap==RVCommentPending && !tap.accepted) {
-                if (accepted && tap.preview) tap.accepted=YES;
+                if (accepted && tap.preview) RVCommentAccepted(tap);
                 else RVCommentFinish(tap,accepted ? @"preview_unavailable" : @"panel_rejected");
             }
             if (capture) RVDAWatchRecord(@"W09_panel_dispatch",@{@"phase":@"returned",@"accepted":@(accepted),@"visible_success_inferred":@NO});return accepted;
@@ -145,6 +146,10 @@ static void RVDAWatchInstall(void) {
     RVDAWatchHook(@"ELMTouchCommandPropertiesHandler",@"gestureRecognizer:shouldReceiveTouch:",@"B@:@@",^id(IMP original,SEL sel) {
         return ^BOOL(id handler,UIGestureRecognizer *recognizer,id touch) {
             BOOL capture=RVDAWatchActive(),result=((BOOL(*)(id,SEL,id,id))original)(handler,sel,recognizer,touch);
+            if (result) {
+                @try { RVCommentStart(handler,recognizer,touch); }
+                @catch (NSException *exception) { /* Fall back to the recognized tap. */ }
+            }
             if (capture) RVDAWatchRecord(@"W02_gesture_decision",@{@"stage":@"should_receive",@"recognizer":NSStringFromClass(recognizer.class),@"accepted":@(result),@"text_link_handoff_possible":@(!result)});return result;
         };
     });

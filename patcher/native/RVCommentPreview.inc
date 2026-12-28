@@ -15,16 +15,26 @@
 @property(nonatomic,copy) NSString *video;
 @property(nonatomic) BOOL accepted;
 @property(nonatomic) BOOL scheduled;
+@property(nonatomic,weak) id map;
+@property(nonatomic,weak) id target;
+@property(nonatomic,strong) NSIndexPath *path;
+@property(nonatomic) NSUInteger moves;
+@property(nonatomic) NSUInteger attempts;
+@property(nonatomic) BOOL atTouchDown;
 @end
 @implementation RVCommentTap @end
 static RVCommentTap *RVCommentPending;
 static NSMutableDictionary *RVCommentTrace;
+static NSMutableArray *RVCommentHistory;
+static NSUInteger RVCommentSequence;
+static char RVCommentStartKey;
 
 static void RVCommentStage(NSString *stage) {
     if (RVEnabled(@"diagnostics")) RVCommentTrace[@"stage"]=stage;
 }
 static void RVCommentFinish(RVCommentTap *tap,NSString *stage) {
     if (!tap || RVCommentPending!=tap) return;
+    if (tap.accepted && RVCommentTrace[@"stage"]) RVCommentTrace[@"last_step"]=RVCommentTrace[@"stage"];
     RVCommentStage(stage);tap.preview=nil;RVCommentPending=nil;
 }
 static BOOL RVCommentCurrent(RVCommentTap *tap) {
@@ -44,8 +54,14 @@ static void RVCommentRememberTap(id handler) {
     tap.view=gesture.view;tap.window=gesture.view.window;tap.point=[gesture locationInView:tap.window];
     tap.playback=RVCurrentPlayback;tap.video=RVObject(tap.playback,"contentVideoID");
     tap.time=NSProcessInfo.processInfo.systemUptime;
+    RVCommentTap *start=objc_getAssociatedObject(gesture,&RVCommentStartKey);
+    objc_setAssociatedObject(gesture,&RVCommentStartKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (start.preview && start.window==tap.window && start.view==tap.view && start.playback==tap.playback &&
+        [start.video isEqual:tap.video] && tap.time-start.time<.8 && hypot(tap.point.x-start.point.x,tap.point.y-start.point.y)<16) {
+        tap.preview=start.preview;tap.atTouchDown=YES;
+    }
     RVCommentPending=tap;
-    // Keep only a weak view and the tap location until a panel actually opens.
+    // Discard unconsumed taps even if the gesture never opens a panel.
     __weak RVCommentTap *weakTap=tap;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         RVCommentTap *live=weakTap;if (live) RVCommentFinish(live,@"expired");
@@ -82,6 +98,23 @@ static NSString *RVCommentBody(id node) {
     id text=RVObject(node,"attributedText");
     return [text isKindOfClass:NSAttributedString.class] ? RVCommentText([text string]) : nil;
 }
+static CGRect RVCommentFrame(id node, UIWindow *window, BOOL presenting, CGPoint point) {
+    if (!window || !RVBool(node,"isNodeLoaded")) return CGRectNull;
+    CALayer *layer=RVObject(node,"layer"),*root=window.layer;
+    if (![layer isKindOfClass:CALayer.class] || !layer.superlayer) return CGRectNull;
+    if (presenting && layer.presentationLayer && root.presentationLayer) {
+        layer=layer.presentationLayer;root=root.presentationLayer;
+    }
+    CALayer *cursor=layer;
+    while (cursor && cursor!=root) {
+        if (cursor.hidden || cursor.opacity<.05) return CGRectNull;
+        if (presenting && cursor.masksToBounds && !CGRectContainsPoint(cursor.bounds,[cursor convertPoint:point fromLayer:root]))
+            return CGRectNull;
+        cursor=cursor.superlayer;
+    }
+    if (cursor!=root) return CGRectNull;
+    return [root convertRect:layer.bounds fromLayer:layer];
+}
 static NSString *RVCommentPreviewAtPoint(RVCommentTap *tap) {
     // Resolve only the text actually under the finger, never the adjacent
     // header, another carousel item, or a previously selected preview.
@@ -89,23 +122,48 @@ static NSString *RVCommentPreviewAtPoint(RVCommentTap *tap) {
         if ([view isKindOfClass:UICollectionView.class]) break;
         id root=RVObject(view,"asyncdisplaykit_node");
         for (id node in RVCommentTextNodes(root)) {
-            if (!RVBool(node,"isNodeLoaded")) continue;
-            CALayer *layer=RVObject(node,"layer");
-            if (![layer isKindOfClass:CALayer.class] || layer.hidden || !layer.superlayer) continue;
-            CGRect frame=[tap.window.layer convertRect:layer.bounds fromLayer:layer];
-            if (!CGRectContainsPoint(CGRectInset(frame,-2,-2),tap.point)) continue;
+            CGRect frame=RVCommentFrame(node,tap.window,YES,tap.point);
+            if (CGRectIsEmpty(frame) || !CGRectContainsPoint(CGRectInset(frame,-2,-2),tap.point)) continue;
             NSString *text=RVCommentBody(node);
-            if (text.length>=8 && text.length<=4096) return text;
+            if (text.length>=8 && text.length<=4096 && ![text isEqual:@"Comments"]) return text;
         }
         if ([view isKindOfClass:UICollectionViewCell.class]) break;
     }
     return nil;
 }
+// The teaser can advance between the initial touch and handleTap. Scope
+// the temporary snapshot to exactly the recognizer that received that touch.
+static void RVCommentStart(id handler,UIGestureRecognizer *gesture,UITouch *touch) {
+    if (!NSThread.isMainThread || ![gesture isKindOfClass:UITapGestureRecognizer.class] ||
+        !RVCurrentWatch || !touch.window || touch.window!=[(UIViewController *)RVCurrentWatch viewIfLoaded].window ||
+        gesture!=RVObject(handler,"tapRecognizer") || !RVAdWatchVisible() || !RVOrdinaryContent(RVCurrentPlayback)) return;
+    RVCommentTap *start=[RVCommentTap new];
+    start.view=gesture.view;start.window=touch.window;start.point=[touch locationInView:touch.window];
+    start.time=NSProcessInfo.processInfo.systemUptime;
+    start.playback=RVCurrentPlayback;start.video=RVObject(start.playback,"contentVideoID");
+    start.preview=RVCommentPreviewAtPoint(start);
+    objc_setAssociatedObject(gesture,&RVCommentStartKey,start,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIGestureRecognizer *owner=gesture;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,800*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        UIGestureRecognizer *live=owner;
+        if (live && objc_getAssociatedObject(live,&RVCommentStartKey)==start)
+            objc_setAssociatedObject(live,&RVCommentStartKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
+}
 static void RVCommentShowCommand(id command) {
     RVCommentTap *tap=RVCommentPending;
     if (!RVCommentCurrent(tap) || tap.accepted || NSProcessInfo.processInfo.systemUptime-tap.time>.65) return;
+    if (RVCommentTrace && RVEnabled(@"diagnostics")) {
+        if (!RVCommentHistory) RVCommentHistory=[NSMutableArray array];
+        [RVCommentHistory addObject:RVCommentTrace.copy];
+        if (RVCommentHistory.count>5) [RVCommentHistory removeObjectAtIndex:0];
+    } else RVCommentHistory=nil;
     RVCommentTrace=RVEnabled(@"diagnostics") ? [NSMutableDictionary dictionary] : nil;
-    tap.preview=RVCommentPreviewAtPoint(tap);
+    RVCommentTrace[@"sequence"]=@(++RVCommentSequence);
+    NSString *end=RVCommentPreviewAtPoint(tap);
+    if (!tap.preview) tap.preview=end;
+    RVCommentTrace[@"touch_down"]=@(tap.atTouchDown);
+    RVCommentTrace[@"changed_during_tap"]=@(tap.atTouchDown && end && ![end isEqual:tap.preview]);
     RVCommentTrace[@"preview_available"]=@(tap.preview!=nil);
     // The native reader at 0x103c39368 uses section identifier and distance.
     // Record only field presence so missing and ignored targets can be told apart.
@@ -132,73 +190,150 @@ static BOOL RVCommentPanel(id panel) {
     NSString *key=[name lowercaseString];
     return [key containsString:@"comment"] && ![key containsString:@"repl"] && ![key containsString:@"composer"];
 }
-static void RVCommentResolve(RVCommentTap *tap) {
-    if (!RVCommentCurrent(tap) || !tap.accepted || !tap.preview) return;
-    UIViewController *panel=tap.panel;
-    if (panel.viewIfLoaded.window!=tap.window || !RVCommentPanel(panel)) return;
-    UICollectionView *list=RVObject(panel,"engagementPanelCollectionView");
-    if (![list isKindOfClass:UICollectionView.class] || list.window!=tap.window) { RVCommentStage(@"waiting_for_collection");return; }
-    if (list.tracking || list.dragging || list.decelerating) { RVCommentFinish(tap,@"user_scrolled");return; }
-    id map=RVObject(RVObject(list,"dataController"),"visibleMap");
-    if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@") || !RVCan(map,"numberOfSections",@"q@:") ||
-        !RVCan(map,"numberOfItemsInSection:",@"q@:q")) { RVCommentStage(@"map_unavailable");return; }
+static id RVCommentRow(id map,NSIndexPath *path) {
+    id element=((id(*)(id,SEL,id))objc_msgSend)(map,sel_registerName("elementForItemAtIndexPath:"),path);
+    return RVObject(element,"nodeIfAllocated");
+}
+static BOOL RVCommentFind(RVCommentTap *tap, UICollectionView *list,id map) {
+    if (tap.map==map && tap.path && tap.target && RVCommentSameText(tap.preview,RVCommentBody(tap.target))) return YES;
+    tap.path=nil;tap.target=nil;tap.map=nil;
     NSMutableDictionary *rows=[NSMutableDictionary dictionary];
-    NSUInteger inspected=0,allocated=0;
+    NSUInteger inspected=0,allocated=0,common=0;
     // Read the immutable presentation map. ASCollectionView's nodeForItem
     // can build missing cells synchronously, so use nodeIfAllocated instead.
     NSInteger mapCount=((NSInteger(*)(id,SEL))objc_msgSend)(map,sel_registerName("numberOfSections"));
-    if (mapCount!=list.numberOfSections) { RVCommentStage(@"waiting_for_layout");return; }
-    NSInteger sections=MIN(mapCount,64);
-    for (NSInteger section=0;section<sections && inspected<64;section++) {
+    if (mapCount!=list.numberOfSections) { RVCommentStage(@"waiting_for_layout");return NO; }
+    NSInteger sections=MIN(mapCount,128);
+    const NSUInteger limit=160;
+    for (NSInteger section=0;section<sections && inspected<limit;section++) {
         NSInteger count=[list numberOfItemsInSection:section];
         if (count!=((NSInteger(*)(id,SEL,NSInteger))objc_msgSend)(map,sel_registerName("numberOfItemsInSection:"),section)) {
-            RVCommentStage(@"waiting_for_layout");return;
+            RVCommentStage(@"waiting_for_layout");return NO;
         }
-        for (NSInteger item=0;item<count && inspected<64;item++) {
+        for (NSInteger item=0;item<count && inspected<limit;item++) {
             inspected++;
             NSIndexPath *path=[NSIndexPath indexPathForItem:item inSection:section];
-            id element=((id(*)(id,SEL,id))objc_msgSend)(map,sel_registerName("elementForItemAtIndexPath:"),path);
-            id node=RVObject(element,"nodeIfAllocated");if (!node) continue;
+            id node=RVCommentRow(map,path);if (!node) continue;
             allocated++;
             NSMutableArray *texts=[NSMutableArray array];
             for (id child in RVCommentTextNodes(node)) {
-                NSString *text=RVCommentBody(child);if (text.length>=8) [texts addObject:text];
+                NSString *text=RVCommentBody(child);if (text.length<8) continue;
+                [texts addObject:text];
+                if (RVCommentTrace) {
+                    NSUInteger length=[text commonPrefixWithString:tap.preview options:NSLiteralSearch].length;
+                    common=MAX(common,length);
+                }
             }
             if (texts.count) rows[path]=texts;
         }
     }
     RVCommentTrace[@"inspected"]=@(inspected);RVCommentTrace[@"allocated"]=@(allocated);
     RVCommentTrace[@"rows_with_text"]=@(rows.count);
+    RVCommentTrace[@"common_prefix_length"]=@(common);
+    RVCommentTrace[@"preview_length"]=@(tap.preview.length);
     BOOL duplicate=NO;NSIndexPath *match=RVCommentUniqueRow(tap.preview,rows,&duplicate);
-    if (duplicate) { RVCommentFinish(tap,@"ambiguous");return; }
-    if (!match) { RVCommentStage(@"no_matching_row");return; }
-    if (map!=RVObject(RVObject(list,"dataController"),"visibleMap") || !RVCommentCurrent(tap)) return;
-    UICollectionViewLayoutAttributes *attr=[list.collectionViewLayout layoutAttributesForItemAtIndexPath:match];
-    if (!attr || CGRectIsEmpty(attr.frame)) { RVCommentStage(@"waiting_for_layout");return; }
-    RVCommentTrace[@"section"]=@(match.section);RVCommentTrace[@"item"]=@(match.item);
-    CGFloat top=list.contentOffset.y+list.adjustedContentInset.top;
-    if (fabs(CGRectGetMinY(attr.frame)-top)<2) { RVCommentFinish(tap,@"already_aligned");return; }
-    [list scrollToItemAtIndexPath:match atScrollPosition:UICollectionViewScrollPositionTop animated:!UIAccessibilityIsReduceMotionEnabled()];
-    RVCommentFinish(tap,@"scroll_requested");
-    __weak UICollectionView *weakList=list;
-    __weak NSDictionary *trace=RVCommentTrace;
-    __weak id weakMap=map;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        UICollectionView *current=weakList;
-        if (current.window && trace && trace==RVCommentTrace && weakMap && weakMap==RVObject(RVObject(current,"dataController"),"visibleMap"))
-            RVCommentTrace[@"matched_row_visible"]=@([current.indexPathsForVisibleItems containsObject:match]);
-    });
+    if (duplicate) { RVCommentFinish(tap,@"ambiguous");return NO; }
+    if (!match) { RVCommentStage(@"no_matching_row");return NO; }
+    if (map!=RVObject(RVObject(list,"dataController"),"visibleMap") || !RVCommentCurrent(tap)) return NO;
+    for (id node in RVCommentTextNodes(RVCommentRow(map,match))) {
+        NSString *text=RVCommentBody(node);
+        if (!RVCommentSameText(tap.preview,text)) continue;
+        tap.path=match;tap.map=map;tap.target=node;
+        RVCommentTrace[@"section"]=@(match.section);RVCommentTrace[@"item"]=@(match.item);
+        RVCommentTrace[@"exact"]=@([tap.preview isEqual:text]);
+        return YES;
+    }
+    RVCommentStage(@"waiting_for_text");return NO;
 }
+static void RVCommentResolve(RVCommentTap *tap, BOOL finalCheck) {
+    if (!RVCommentCurrent(tap) || !tap.accepted || !tap.preview) return;
+    UIViewController *panel=tap.panel;
+    if (panel.viewIfLoaded.window!=tap.window || !RVCommentPanel(panel)) { RVCommentStage(@"waiting_for_panel");return; }
+    UICollectionView *list=RVObject(panel,"engagementPanelCollectionView");
+    if (![list isKindOfClass:UICollectionView.class] || list.window!=tap.window) { RVCommentStage(@"waiting_for_collection");return; }
+    if (list.tracking || list.dragging || list.decelerating) { RVCommentFinish(tap,@"user_scrolled");return; }
+    CGRect viewport=CGRectIntersection(tap.window.bounds,[list convertRect:list.bounds toView:tap.window]);
+    for (UIView *parent=list.superview;parent && parent!=tap.window;parent=parent.superview) {
+        if (parent.hidden || parent.alpha<.05) { RVCommentStage(@"waiting_for_panel");return; }
+        if (parent.clipsToBounds || parent==panel.viewIfLoaded)
+            viewport=CGRectIntersection(viewport,[parent convertRect:parent.bounds toView:tap.window]);
+    }
+    if (CGRectIsEmpty(viewport) || viewport.size.height<160) { RVCommentStage(@"waiting_for_layout");return; }
+    id map=RVObject(RVObject(list,"dataController"),"visibleMap");
+    if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@") || !RVCan(map,"numberOfSections",@"q@:") ||
+        !RVCan(map,"numberOfItemsInSection:",@"q@:q")) { RVCommentStage(@"map_unavailable");return; }
+    RVCommentTrace[@"attempts"]=@(++tap.attempts);
+    if (!RVCommentFind(tap,list,map)) return;
+    NSIndexPath *path=tap.path;
+    UICollectionViewLayoutAttributes *attr=[list.collectionViewLayout layoutAttributesForItemAtIndexPath:path];
+    if (!attr || CGRectIsEmpty(attr.frame) || map!=RVObject(RVObject(list,"dataController"),"visibleMap")) {
+        RVCommentStage(@"waiting_for_layout");return;
+    }
+    // A row can be partly visible while its text is entirely below the
+    // composer. Anchor on the text once attached, using the row only to
+    // materialize the off-screen target on the first pass.
+    CGFloat h=viewport.size.height;
+    CGFloat top=CGRectGetMinY(viewport)+MIN(108.0,h*.20);
+    UIView *header=RVObject(panel.viewIfLoaded,"headerView");
+    if ([header isKindOfClass:UIView.class] && header.window==tap.window && !header.hidden) {
+        CGFloat edge=CGRectGetMaxY([header convertRect:header.bounds toView:tap.window]);
+        if (edge>top && edge<CGRectGetMidY(viewport)) top=edge+6;
+    }
+    CGFloat bottom=CGRectGetMaxY(viewport)-MIN(94.0,h*.18);
+    CGFloat goal=top+(bottom-top)*.22;
+    CGRect text=RVCommentFrame(tap.target,tap.window,NO,CGPointZero);
+    BOOL visible=[list.indexPathsForVisibleItems containsObject:path];
+    BOOL mounted=!CGRectIsEmpty(text) && visible && CGRectIntersectsRect(text,[list convertRect:attr.frame toView:tap.window]);
+    BOOL readable=mounted && RVCommentReadable(text.origin.y,text.size.height,top,bottom);
+    RVCommentTrace[@"matched_row_visible"]=@(visible);
+    RVCommentTrace[@"text_attached"]=@(mounted);
+    RVCommentTrace[@"text_readable"]=@(readable);
+    RVCommentTrace[@"text_y"]=mounted ? @(round(text.origin.y)) : (id)NSNull.null;
+    RVCommentTrace[@"safe_top"]=@(round(top));RVCommentTrace[@"safe_bottom"]=@(round(bottom));
+    RVCommentTrace[@"offset"]=@(round(list.contentOffset.y));
+    RVCommentTrace[@"moves"]=@(tap.moves);
+    if (readable && (fabs(text.origin.y-goal)<34 || text.origin.y<top+(bottom-top)*.46 || tap.moves>=2 || finalCheck)) {
+        RVCommentStage(@"text_in_view");return;
+    }
+    if (finalCheck || tap.moves>=3) { RVCommentStage(@"position_unconfirmed");return; }
+    CGRect row=[list convertRect:attr.frame toView:tap.window];
+    CGFloat anchor=mounted ? text.origin.y : row.origin.y;
+    UIEdgeInsets insets=list.adjustedContentInset;
+    CGFloat offset=RVCommentOffset(list.contentOffset.y,anchor,goal,-insets.top,
+        list.contentSize.height-list.bounds.size.height+insets.bottom);
+    if (!isfinite(offset) || fabs(offset-list.contentOffset.y)<2) {
+        RVCommentStage(readable ? @"text_in_view" : @"waiting_for_text");return;
+    }
+    tap.moves++;RVCommentTrace[@"moves"]=@(tap.moves);
+    RVCommentStage(@"scroll_requested");
+    [list setContentOffset:CGPointMake(list.contentOffset.x,offset) animated:NO];
+}
+static __weak UIViewController *RVCommentLastPanel;
 static void RVCommentSchedule(UIViewController *panel) {
     RVCommentTap *tap=RVCommentPending;
-    if (!RVCommentCurrent(tap) || tap.scheduled || !RVCommentPanel(panel)) return;
+    if (!RVCommentCurrent(tap) || !RVCommentPanel(panel)) return;
+    RVCommentLastPanel=panel;
+    if (tap.scheduled) {
+        if (panel.viewIfLoaded.window==tap.window && tap.panel.viewIfLoaded.window!=tap.window) tap.panel=panel;
+        return;
+    }
     tap.panel=panel;tap.scheduled=YES;
     RVCommentStage(@"comments_panel");
-    for (NSNumber *delay in @[@120,@360,@750,@1450]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    for (NSNumber *delay in @[@150,@390,@760,@1300,@1900]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,delay.longLongValue*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if (tap!=RVCommentPending) return;
-        @try { RVCommentResolve(tap); }
+        BOOL last=delay.intValue==1900;
+        @try { RVCommentResolve(tap,last); }
         @catch (NSException *exception) { RVCommentFinish(tap,@"layout_changed"); }
-        if (delay.intValue==1450) RVCommentFinish(tap,RVCommentTrace[@"stage"] ?: @"no_target");
+        if (last) RVCommentFinish(tap,RVCommentTrace[@"stage"] ?: @"no_target");
+    });
+}
+static void RVCommentAccepted(RVCommentTap *tap) {
+    tap.accepted=YES;
+    // A cached comments panel may skip the native update/appearance pair.
+    if (!tap.scheduled) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,220*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        UIViewController *panel=RVCommentLastPanel;
+        if (tap==RVCommentPending && !tap.scheduled && panel && panel.viewIfLoaded.window==tap.window)
+            RVCommentSchedule(panel);
     });
 }
 static void RVInstallCommentPreview(void) {
