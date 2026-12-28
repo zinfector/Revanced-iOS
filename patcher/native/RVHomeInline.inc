@@ -25,6 +25,21 @@ static void RVHomeResetInline(UIView *host) {
         [CATransaction commit];
     }
 }
+// After returning to one column the compact measure is gone, but an
+// Elements player may still have the previous grid's dimensions.
+static BOOL RVHomeMediaPath(RVHomeState *s,NSIndexPath *path) {
+    if (!path) return NO;
+    if (s.measure) return [s.measure.roles[path] integerValue]==HCVideo;
+    if (!s.requests || path.item || !s.owner) return NO;
+    NSArray *sections=RVObject(s.owner,"sectionControllers");
+    if (![sections isKindOfClass:NSArray.class] || (NSUInteger)path.section>=sections.count ||
+        path.section>=s.list.numberOfSections || [s.list numberOfItemsInSection:path.section]!=1) return NO;
+    id entry=RVHomeEntry(sections[path.section],0);
+    if (!entry) return NO;
+    NSNumber *known=[s.known objectForKey:entry];
+    if (!known) { known=@(RVHomeRoleForEntry(entry));[s.known setObject:known forKey:entry]; }
+    return known.integerValue==HCVideo;
+}
 static void RVHomeFitInline(UIView *host) {
     RVHomeCanvas *record=objc_getAssociatedObject(host,&RVHomeCanvasKey);
     UIView *player=RVHomeInlinePlayer(host);
@@ -48,8 +63,8 @@ static void RVHomeFitInline(UIView *host) {
     if (s.busy || s.dirty || s.preview) return;
     NSIndexPath *path=[s.list indexPathForCell:cell];
     CGFloat w=cell.bounds.size.width;
-    if (!path || s.measure.columns<2 || [s.measure.roles[path] integerValue]!=HCVideo ||
-        fabs(w-hcWidth(s.measure.width,s.measure.columns))>1.1 || cell.bounds.size.height<w*.5625) {
+    if (!RVHomeMediaPath(s,path) || fabs(w-hcWidth(RVHomeWidth(s.list),RVHomeColumns(s.list)))>1.1 ||
+        cell.bounds.size.height<w*.5625) {
         RVHomeResetInline(host);return;
     }
     CATransform3D now=host.layer.sublayerTransform;
@@ -88,6 +103,62 @@ static void RVHomeQueueInline(UIView *host) {
         @finally { objc_setAssociatedObject(watch,&RVHomeCanvasPending,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     });
 }
+// Repair a stale Elements rectangle at most once per cell and committed
+// size. Never write the watch or player's frame in their layout callbacks.
+static char RVHomeBoxKey;
+@interface RVHomeInlineBox : NSObject
+@property(nonatomic,weak) UICollectionViewCell *cell;
+@property(nonatomic) BOOL pending,adjusted;
+@property(nonatomic) CGFloat width;
+@property(nonatomic) NSUInteger serial;
+@end
+@implementation RVHomeInlineBox @end
+static void RVHomeFitBox(UIView *box,RVHomeInlineBox *record) {
+    if (!box.window || !box.superview || !CGAffineTransformIsIdentity(box.transform)) return;
+    UICollectionViewCell *cell=nil;
+    RVHomeState *s=nil;
+    for (UIView *v=box.superview;v;v=v.superview) {
+        if ([v isKindOfClass:UICollectionViewCell.class]) cell=(UICollectionViewCell *)v;
+        if (cell && [v isKindOfClass:UICollectionView.class] && RVHomeGet(v).list==v) {
+            s=RVHomeGet(v);break;
+        }
+    }
+    if (!s || !cell) return;
+    if (!s.inlineBoxes) s.inlineBoxes=[NSHashTable weakObjectsHashTable];
+    if (![s.inlineBoxes containsObject:box]) [s.inlineBoxes addObject:box];
+    if (s.busy || s.dirty || s.preview || s.changing) return;
+    NSIndexPath *path=[s.list indexPathForCell:cell];
+    CGFloat w=cell.bounds.size.width;
+    if (!RVHomeMediaPath(s,path) || fabs(w-hcWidth(RVHomeWidth(s.list),RVHomeColumns(s.list)))>1.1 ||
+        w<111 || cell.bounds.size.height<w*.5625) return;
+    if (record.serial!=s.serial || record.cell!=cell || fabs(w-record.width)>.5) {
+        record.adjusted=NO;record.serial=s.serial;record.cell=cell;record.width=w;
+    }
+    CGRect target=[box.superview convertRect:CGRectMake(0,0,w,w*.5625) fromView:cell];
+    CGRect actual=box.frame;
+    if (!record.adjusted && hcBoxNeedsFit((HCFrame){actual.origin.x,actual.origin.y,actual.size.width,actual.size.height},
+                                         (HCFrame){target.origin.x,target.origin.y,target.size.width,target.size.height})) {
+        record.adjusted=YES;
+        [UIView performWithoutAnimation:^{ box.frame=target; }];
+        s.inlineBoxFits++;
+    }
+    for (UIView *watch in box.subviews) if (RVHomeWatchHost(watch)) RVHomeQueueInline(watch);
+}
+static void RVHomeQueueBox(UIView *box) {
+    if (!box.window || !NSThread.isMainThread) return;
+    RVHomeInlineBox *record=objc_getAssociatedObject(box,&RVHomeBoxKey);
+    if (!record) {
+        record=[RVHomeInlineBox new];
+        objc_setAssociatedObject(box,&RVHomeBoxKey,record,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (record.pending) return;
+    record.pending=YES;
+    __weak UIView *weak=box;
+    dispatch_async(dispatch_get_main_queue(),^{
+        @try { RVHomeFitBox(weak,record); }
+        @finally { record.pending=NO; }
+    });
+}
 static NSArray *RVHomeInlineReport(RVHomeState *s) {
     NSMutableArray *rows=[NSMutableArray array];
     for (UIView *host in s.inlineNodes.allObjects) {
@@ -118,7 +189,7 @@ static NSArray *RVHomeInlineTree(RVHomeState *s) {
     NSMutableArray *rows=[NSMutableArray array];
     for (UICollectionViewCell *cell in s.list.visibleCells) {
         NSIndexPath *path=[s.list indexPathForCell:cell];
-        if (!path || [s.measure.roles[path] integerValue]!=HCVideo) continue;
+        if (!RVHomeMediaPath(s,path)) continue;
         NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:cell];
         for (NSUInteger i=0;i<queue.count && rows.count<24;i++) {
             UIView *v=queue[i];NSString *name=NSStringFromClass(v.class);
@@ -136,16 +207,19 @@ static NSArray *RVHomeInlineTree(RVHomeState *s) {
 }
 static void RVHomeInstallInline(void) {
     NSString *cls=@"YTElementsInlineMutedPlaybackView";
-    RVHook(cls,@"layoutSubviews",@"v@:",NO,^id(IMP original,SEL sel) {
-        return ^(UIView *parent) {
-            ((void(*)(id,SEL))original)(parent,sel);
-            for (UIView *watch in parent.subviews) if (RVHomeWatchHost(watch)) RVHomeQueueInline(watch);
-        };
-    });
+    for (NSString *method in @[@"layoutSubviews",@"didMoveToWindow"]) {
+        RVHook(cls,method,@"v@:",NO,^id(IMP original,SEL sel) {
+            return ^(UIView *parent) {
+                ((void(*)(id,SEL))original)(parent,sel);
+                RVHomeQueueBox(parent);
+            };
+        });
+    }
     RVHook(cls,@"setPlayerViewContainer:",@"v@:@",NO,^id(IMP original,SEL sel) {
         return ^(UIView *parent,UIView *next) {
             for (UIView *watch in parent.subviews) if (RVHomeWatchHost(watch)) RVHomeResetInline(watch);
             ((void(*)(id,SEL,id))original)(parent,sel,next);
+            RVHomeQueueBox(parent);
             if (RVHomeWatchHost(next)) RVHomeQueueInline(next);
         };
     });
@@ -154,7 +228,11 @@ static void RVHomeInstallInline(void) {
             return ^(UIView *watch,UIView *player) {
                 RVHomeResetInline(watch);
                 ((void(*)(id,SEL,id))original)(watch,sel,player);
-                if (player) RVHomeQueueInline(watch);
+                if (player) {
+                    if ([watch.superview isKindOfClass:NSClassFromString(@"YTElementsInlineMutedPlaybackView")])
+                        RVHomeQueueBox(watch.superview);
+                    RVHomeQueueInline(watch);
+                }
             };
         });
     }

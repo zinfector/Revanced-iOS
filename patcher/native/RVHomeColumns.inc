@@ -39,6 +39,8 @@
 @property(nonatomic) NSUInteger retryCount;
 @property(nonatomic) BOOL retryPending;
 @property(nonatomic,strong) NSHashTable<UIView *> *inlineNodes;
+@property(nonatomic,strong) NSHashTable<UIView *> *inlineBoxes;
+@property(nonatomic) NSUInteger inlineBoxFits;
 @property(nonatomic) NSUInteger inlineFits;
 @property(nonatomic,strong) NSMapTable *known;
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
@@ -303,6 +305,7 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
             // Measurement and scroll correction are finished. The remaining
             // decorative animation must never gate the next touch sequence.
             s.changing=NO;
+            for (UIView *box in s.inlineBoxes.allObjects) RVHomeQueueBox(box);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,315*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 if (serial==s.serial) RVHomeStyleCards(s);
             });

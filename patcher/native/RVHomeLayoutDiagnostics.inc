@@ -57,6 +57,7 @@ static NSDictionary *RVHomeLayoutReport(void) {
             @"visible_titles":@(grid.visibleTitles),@"reclaimed_text":@(grid.reclaimedText),
             @"inline_fits":@(grid.inlineFits),@"inline_canvas":RVHomeInlineReport(grid),
             @"inline_views":RVHomeInlineTree(grid),
+            @"inline_box_fits":@(grid.inlineBoxFits),
             @"reattached_text":@(grid.reattachedText),
             @"mounted_incoming":@(grid.mountedVideos),@"compared_videos":@(grid.endpointChecks),
             @"missing_videos":@(grid.missingVideos),@"max_endpoint_error":@(grid.endpointError),

@@ -28,6 +28,10 @@ static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112);
 // Project the player's native (untransformed) frame around its parent's
 // layer anchor. The same input always yields the same matrix.
 typedef struct { double scale,dx,dy; } HCInlineFit;
+static inline int hcBoxNeedsFit(HCFrame a,HCFrame b) {
+    if (!isfinite(a.x+a.y+a.w+a.h+b.x+b.y+b.w+b.h) || a.w<1 || a.h<1 || b.w<1 || b.h<1) return 0;
+    return fabs(a.w-b.w)>.5 || fabs(a.h-b.h)>.5 || fabs(a.x-b.x)>.5 || fabs(a.y-b.y)>.5;
+}
 static inline int hcInlineFit(HCFrame src,HCFrame dst,double ax,double ay,HCInlineFit *out) {
     if (!out || !isfinite(src.x+src.y+src.w+src.h+dst.x+dst.y+dst.w+dst.h+ax+ay) ||
         src.w<1 || src.h<1 || dst.w<1 || dst.h<1) return 0;

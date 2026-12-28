@@ -83,6 +83,11 @@ int main(void) {
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
     HCInlineFit fit;
     HCFrame src={0,0,440,247.333333333333};
+    HCFrame small={0,0,136,76.6666667},medium={0,0,208,117};
+    CHECK(hcBoxNeedsFit(src,medium) && hcBoxNeedsFit(small,medium));
+    CHECK(hcBoxNeedsFit(medium,small) && hcBoxNeedsFit(src,small));
+    CHECK(hcBoxNeedsFit(medium,src) && hcBoxNeedsFit(small,src));
+    CHECK(!hcBoxNeedsFit(small,(HCFrame){0,0,136,76.5}) && !hcBoxNeedsFit(src,src));
     CHECK(!hcInlineFit(src,(HCFrame){0,0,NAN,100},0,0,&fit));
     for (int step=0;step<=200;step++) {
         double card=136+fabs(step-100.0)*.72;

@@ -226,7 +226,10 @@ static void RVHomeInstallCardLayout(void) {
         return ^(UICollectionView *list) {
             ((void(*)(id,SEL))original)(list,sel);
             RVHomeState *s=RVHomeGet(list);
-            if (s.measure && !s.styling && !s.busy) RVHomeStyleCards(s);
+            if (s && !s.styling && !s.busy && !s.preview) {
+                if (s.measure) RVHomeStyleCards(s);
+                for (UIView *box in s.inlineBoxes.allObjects) RVHomeQueueBox(box);
+            }
         };
     });
 }
