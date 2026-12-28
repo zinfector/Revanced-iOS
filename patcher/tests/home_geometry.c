@@ -32,6 +32,22 @@ int main(void) {
     CHECK(hcPinchFraction(.7,3,3)==0 && hcPinchFraction(1.2,1,3)==0);
     CHECK(fabs(hcPinchFraction(.91,2,3)-.5)<.00001 && hcPinchFraction(1.5,2,3)==1);
     CHECK(hcPinchFraction(.82,1,3)==1 && hcPinchFraction(1.22,3,3)==1);
+    CHECK(hcTravel(100,99,1,3)<0 && hcTravel(100,82,1,3)>-.4);
+    CHECK(hcTravel(100,101,1,3)==0 && hcTravel(100,99,3,3)==0);
+    CHECK(hcTravel(100,71,1,3)==-.5 && hcTravel(100,129,2,3)==.5);
+    CHECK(hcTravel(0,50,1,3)==0 && hcTravel(100,NAN,2,3)==0);
+    for (int sign=-1;sign<=1;sign+=2) for (int hz=60;hz<=120;hz+=60) {
+        double progress=0;
+        int active=0;
+        for (int i=0;i<hz/4;i++) {
+            double next=hcFollow(progress,sign,1./hz);
+            if (fabs(next)<1) active++;
+            CHECK(fabs(next-progress)<=.161 && fabs(next)>=fabs(progress));
+            CHECK(fabs(hcPinchFraction(hcPreviewScale(next),2,3)-fabs(next))<1e-6);
+            progress=next;
+        }
+        CHECK(active>=6 && progress==sign && fabs(hcFollow(progress,0,1./hz))<1);
+    }
     CHECK(hcOverlayKind(136,(HCFrame){0,0,136,76.5})==HCFree);
     CHECK(hcOverlayKind(208,(HCFrame){60,44,30,20})==HCFree);
     const double widths[]={440,208,136,208,440};

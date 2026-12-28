@@ -50,10 +50,27 @@ static inline int hcMetadata(double width,double titleY,double channelX,double c
     out->font=width<160 ? 12 : 14;
     return 1;
 }
+// Signed progress from the change in two-finger distance. Give a close
+// pinch enough travel for multiple visible frames, even at high velocity.
+static inline double hcTravel(double start,double span,int current,int maximum) {
+    if (!isfinite(start) || !isfinite(span) || start<=0 || span<0 ||
+        current<1 || current>maximum || (span<start && current==maximum) ||
+        (span>start && current==1)) return 0;
+    double full=fmin(108,fmax(58,start*.36));
+    if (span<start) full=fmin(full,start*.72);
+    return fmax(-1,fmin(1,(span-start)/full));
+}
+static inline double hcFollow(double previous,double goal,double dt) {
+    double limit=fmin(.16,fmax(.045,dt/.115));
+    return previous+fmax(-limit,fmin(limit,goal-previous));
+}
+static inline double hcPreviewScale(double progress) {
+    return 1+progress*(progress<0 ? (1-.82) : (1.22-1));
+}
 static inline double hcPinchFraction(double scale,int current,int maximum) {
     if (!isfinite(scale) || scale<=0 || current<1 || current>maximum ||
         (scale<1 && current==maximum) || (scale>1 && current==1)) return 0;
-    // Complete the visual move exactly when the recognizer will accept it.
+    // Internal scale conversion shared by finger tracking and settling.
     return fmin(1,scale<1 ? (1-scale)/(1-.82) : (scale-1)/(1.22-1));
 }
 static inline HCFrame hcTween(HCFrame a,HCFrame b,double p) {

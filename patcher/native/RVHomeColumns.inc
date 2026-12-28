@@ -36,6 +36,7 @@
 @property(nonatomic) NSUInteger movedMenus,previewSteps,liveLabels;
 @property(nonatomic) NSUInteger anchoredOverlays,measuredTargets;
 @property(nonatomic) NSUInteger trackedFrames,presentedSteps;
+@property(nonatomic) NSUInteger advancingSteps,returningSteps;
 @property(nonatomic) CGFloat displayedWidth;
 @property(nonatomic,strong) NSMapTable *captionMetrics;
 @property(nonatomic) NSUInteger animatedCards,compactCards,inspectedCards;
@@ -284,8 +285,11 @@ static void RVHomeCommit(RVHomeState *s,int columns,CGPoint point) {
                 [list layoutIfNeeded];RVHomeStyleCards(s);
             }];
             RVHomeFinishMotion(s);
+            // Measurement and scroll correction are finished. The remaining
+            // decorative animation must never gate the next touch sequence.
+            s.changing=NO;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,315*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-                if (serial==s.serial) { s.changing=NO;RVHomeStyleCards(s); }
+                if (serial==s.serial) RVHomeStyleCards(s);
             });
         });
     }
@@ -303,6 +307,7 @@ static void RVHomeRequestColumns(id owner,UICollectionView *list,int columns,CGP
             if (consumed || state!=RVHomeGet(list) || request!=state.requests || state.changing || state.dirty ||
                 generation!=RVHomeGeneration(owner)) return;
             if (fabs(y-list.contentOffset.y)>40) { consumed=YES;state.stage=@"scroll_won";return; }
+            if (state.preview.finishing && state.preview.fraction<1 && ms.intValue<245) return;
             if ((list.tracking || list.dragging || RVHomeUpdating(list)) && ms.intValue<245) return;
             consumed=YES;
             @try { RVHomeCommit(state,columns,point); }

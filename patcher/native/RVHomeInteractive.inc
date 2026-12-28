@@ -12,7 +12,8 @@
 @property(nonatomic,weak) CADisplayLink *returnLink;
 @property(nonatomic) CFTimeInterval began;
 @property(nonatomic) CGFloat initial;
-- (void)rewind:(CADisplayLink *)link;
+@property(nonatomic) BOOL finishing;
+- (void)settleFrame:(CADisplayLink *)link;
 @end
 
 static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
@@ -138,37 +139,39 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
     @finally { [CATransaction commit]; }
 }
 @implementation RVHomePreview
-- (void)rewind:(CADisplayLink *)link {
+- (void)settleFrame:(CADisplayLink *)link {
     RVHomeState *state=self.owner;
     UICollectionView *list=state.list;
     if (state.preview!=self) { [link invalidate];return; }
-    CGFloat left=1-(link.targetTimestamp-self.began)/.18;
-    if (left<=0 || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
+    CGFloat left=MAX(0,1-(link.targetTimestamp-self.began)/(self.finishing ? .098 : .18));
+    if ((!self.finishing && left<=0) || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
         self.generation!=RVHomeGeneration(state.owner)) {
         RVHomeEndPreview(state,NO);return;
     }
-    CGFloat distance=self.destination>RVHomeColumns(list) ? -.18 : .22;
-    RVHomePreviewScale(list,1+distance*self.initial*left*left,CGPointZero);
+    CGFloat p=self.finishing ? 1-(1-self.initial)*left*left : self.initial*left*left;
+    RVHomePreviewScale(list,hcPreviewScale(self.destination>RVHomeColumns(list) ? -p : p),CGPointZero);
+    if (left<=0) { [link invalidate];self.returnLink=nil;self.finishing=NO; }
 }
 @end
-static void RVHomeRewind(RVHomeState *s) {
+static void RVHomeSettle(RVHomeState *s,BOOL finish) {
     RVHomePreview *p=s.preview;
     if (!p || p.returnLink) return;
     if (UIAccessibilityIsReduceMotionEnabled() || !s.list.window || s.dirty || s.changing ||
         RVHomeUpdating(s.list) || p.generation!=RVHomeGeneration(s.owner)) {
         RVHomeEndPreview(s,NO);return;
     }
-    p.owner=s;p.initial=p.fraction;p.began=CACurrentMediaTime();
-    CADisplayLink *link=[CADisplayLink displayLinkWithTarget:p selector:@selector(rewind:)];
+    p.owner=s;p.initial=p.fraction;p.began=CACurrentMediaTime();p.finishing=finish;
+    CADisplayLink *link=[CADisplayLink displayLinkWithTarget:p selector:@selector(settleFrame:)];
     p.returnLink=link;
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 static void RVHomeGestureEnded(UICollectionView *list,BOOL commit) {
     RVHomeState *s=RVHomeGet(list);RVHomePreview *p=s.preview;
     if (!p) return;
-    if (!commit) { RVHomeRewind(s);return; }
+    if (!commit) { RVHomeSettle(s,NO);return; }
+    if (p.fraction<1) RVHomeSettle(s,YES);
     // Give an accepted snap time to take over the current presentation.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if (s.preview==p) RVHomeRewind(s);
+        if (s.preview==p) RVHomeSettle(s,NO);
     });
 }

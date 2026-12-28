@@ -14,10 +14,29 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
 @property(nonatomic) CGSize size;
 @property(nonatomic,weak) CADisplayLink *trackingLink;
 @property(nonatomic,weak) CALayer *probe;
-@property(nonatomic) CGFloat previousWidth,renderedScale;
+@property(nonatomic) CGFloat previousWidth,progress,initialSpan,touchSpan;
+@property(nonatomic,weak) UITouch *firstTouch;
 @end
 
 @implementation RVHomePinchTarget
+- (CGFloat)span {
+    UIPinchGestureRecognizer *g=self.recognizer;
+    UIWindow *window=self.list.window;
+    if (!window || g.numberOfTouches!=2) return 0;
+    CGPoint a=[g locationOfTouch:0 inView:window],b=[g locationOfTouch:1 inView:window];
+    return hypot(a.x-b.x,a.y-b.y);
+}
+- (void)advance:(CGFloat)dt force:(BOOL)force {
+    CGFloat span=[self span];
+    if (span<=0) return;
+    CGFloat goal=hcTravel(self.initialSpan,span,self.columns,self.maximum);
+    CGFloat previous=self.progress;
+    CGFloat next=hcFollow(previous,goal,dt);
+    RVHomeState *state=RVHomeGet(self.list);
+    if (!force && next==previous && (state.preview || !next)) return;
+    RVHomePreviewScale(self.list,hcPreviewScale(next),self.focus);
+    self.progress=state.preview ? next : 0;
+}
 // Read the previous display frame before applying the next scale.
 - (void)trackFrame:(CADisplayLink *)link {
     UICollectionView *list=self.list;
@@ -47,13 +66,15 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         CGFloat width=sample.presentationLayer.frame.size.width;
         state.trackedFrames++;
         if (sample==self.probe && fabs(self.previousWidth-width)>.25 &&
-            preview.fraction>0 && preview.fraction<1) state.presentedSteps++;
+            preview.fraction>0 && preview.fraction<1) {
+            state.presentedSteps++;
+            CGFloat w=sample.bounds.size.width;
+            if (fabs(width-w)>fabs(self.previousWidth-w)) state.advancingSteps++;
+            else state.returningSteps++;
+        }
         self.probe=sample;self.previousWidth=width;state.displayedWidth=width;
     } else self.probe=nil;
-    if (refresh || !preview || self.renderedScale!=gesture.scale) {
-        self.renderedScale=gesture.scale;
-        RVHomePreviewScale(list,gesture.scale,self.focus);
-    }
+    [self advance:link.targetTimestamp-link.timestamp force:refresh];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     UICollectionView *list=self.list;
@@ -75,7 +96,16 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
             [name containsString:@"Scrubber"] || [name containsString:@"Button"] ||
             [name containsString:@"ActionSheet"]) return NO;
     }
-    return view==list;
+    if (view!=list) return NO;
+    UITouch *first=self.firstTouch;
+    if (!first || first==touch || first.phase==UITouchPhaseEnded || first.phase==UITouchPhaseCancelled ||
+        first.window!=touch.window) {
+        self.firstTouch=touch;self.touchSpan=0;
+    } else {
+        CGPoint a=[first locationInView:list.window],b=[touch locationInView:list.window];
+        self.touchSpan=hypot(a.x-b.x,a.y-b.y);self.firstTouch=nil;
+    }
+    return YES;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     UICollectionView *list=self.list;
@@ -102,6 +132,8 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         settings.state==UIGestureRecognizerStateChanged) { self.armed=NO;RVHomeGestureEnded(list,NO);return; }
     if (gesture.state==UIGestureRecognizerStateBegan) {
         [self.trackingLink invalidate];self.probe=nil;
+        RVHomeState *state=RVHomeGet(list);
+        if (state.preview) state.requests++;
         RVHomeEndPreview(RVHomeGet(list),NO);
         self.columns=RVHomeColumns(list);
         self.maximum=RVHomeMaxColumns(list);
@@ -113,8 +145,11 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         self.armed=gesture.numberOfTouches==2 && CGRectContainsPoint(list.bounds,self.focus) &&
             self.columns>=1 && self.columns<=self.maximum;
         if (self.armed) {
-            self.renderedScale=gesture.scale;
-            RVHomePreviewScale(list,gesture.scale,self.focus);
+            CGFloat span=[self span];
+            CGFloat baseline=span/MAX(.01,gesture.scale);
+            self.initialSpan=self.touchSpan>10 && fabs(self.touchSpan-baseline)<40 ? self.touchSpan : baseline;
+            self.touchSpan=0;self.progress=0;
+            [self advance:1./120 force:YES];
             CADisplayLink *link=[CADisplayLink displayLinkWithTarget:self selector:@selector(trackFrame:)];
             self.trackingLink=link;
             [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -127,8 +162,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
             !CGSizeEqualToSize(self.size,list.bounds.size)) {
             self.armed=NO;RVHomeGestureEnded(list,NO);
         } else if (!self.trackingLink || !RVHomeGet(list).preview) {
-            self.renderedScale=gesture.scale;
-            RVHomePreviewScale(list,gesture.scale,self.focus);
+            [self advance:1./120 force:NO];
         }
         return;
     }
@@ -141,7 +175,10 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         RVHomeGestureEnded(list,NO);return;
     }
     int next=hcSnap(self.columns,self.maximum,gesture.scale,1);
-    if (next!=self.columns) RVHomePreviewScale(list,gesture.scale,self.focus);
+    if (next!=self.columns && RVHomeGet(list).preview.destination!=next) {
+        CGFloat first=next>self.columns ? -.08 : .08;
+        RVHomePreviewScale(list,hcPreviewScale(first),self.focus);
+    }
     RVHomeGestureEnded(list,next!=self.columns);
     if (next!=self.columns && next>=1 && next<=self.maximum)
         RVHomeRequestColumns(owner,list,next,self.focus);
