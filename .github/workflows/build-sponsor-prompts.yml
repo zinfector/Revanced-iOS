@@ -9,10 +9,8 @@ permissions:
 
 jobs:
   native:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     defaults:
       run:
         working-directory: patcher
