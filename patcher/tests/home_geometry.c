@@ -84,7 +84,7 @@ int main(void) {
     HCCanvas canvas;
     CHECK(!hcCanvas(0,0,&canvas) && !hcCanvas(NAN,117,&canvas));
     for (int step=0;step<=200;step++) {
-        double card=136+fabs(step-100)*.72;
+        double card=136+fabs(step-100.0)*.72;
         CHECK(hcCanvas(card,card*.5625,&canvas));
         CHECK(fabs(canvas.width*canvas.scale-card)<1e-6);
         CHECK(fabs(canvas.height*canvas.scale-card*.5625)<1e-6);
