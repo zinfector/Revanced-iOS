@@ -6,6 +6,7 @@
 
 @interface RVHomeMeasure : NSObject
 @property(nonatomic,copy) NSDictionary<NSIndexPath *,NSNumber *> *roles;
+@property(nonatomic,copy) NSDictionary<NSIndexPath *,NSNumber *> *heights;
 @property(nonatomic) CGFloat width;
 @property(nonatomic) int columns;
 @property(nonatomic) NSUInteger videos;
@@ -32,6 +33,7 @@
 @property(nonatomic) NSUInteger seenGeneration,previewVideos,enteringVideos,mountedVideos;
 @property(nonatomic) CGFloat seenWidth,endpointError;
 @property(nonatomic) NSUInteger endpointChecks,missingVideos;
+@property(nonatomic) NSUInteger measuredHeights;
 @property(nonatomic,strong) NSMapTable *known;
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;

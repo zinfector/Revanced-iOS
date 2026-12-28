@@ -53,6 +53,7 @@ static NSDictionary *RVHomeLayoutReport(void) {
             @"displayed_width":@(grid.displayedWidth),
             @"advancing_steps":@(grid.advancingSteps),@"returning_steps":@(grid.returningSteps),
             @"preview_videos":@(grid.previewVideos),@"incoming_videos":@(grid.enteringVideos),
+            @"native_preview_heights":@(grid.measuredHeights),
             @"mounted_incoming":@(grid.mountedVideos),@"compared_videos":@(grid.endpointChecks),
             @"missing_videos":@(grid.missingVideos),@"max_endpoint_error":@(grid.endpointError),
             @"inspected_cards":@(grid.inspectedCards),@"card_stage":grid.cardStage ?: @"none",

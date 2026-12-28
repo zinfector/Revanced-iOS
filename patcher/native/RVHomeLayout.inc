@@ -52,8 +52,10 @@ static RVHomePlan *RVHomeProject(RVHomeState *state,RVHomeMeasure *m,NSArray *so
         }
         indices[i]=count;
         CGFloat h=f.size.height;
-        if (predict && role==HCVideo)
-            h=hcProjectedHeight(f.size.width,h,hcWidth(m.width,m.columns),m.columns);
+        if (predict && role==HCVideo) {
+            NSNumber *measured=m.heights[a.indexPath];
+            h=measured ? measured.doubleValue : hcProjectedHeight(f.size.width,h,hcWidth(m.width,m.columns),m.columns);
+        }
         items[count++]=(HCItem){role,MAX(.01,h)};
         last=CGRectGetMaxY(f);
     }

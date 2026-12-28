@@ -45,6 +45,47 @@ static void RVHomeEndPreview(RVHomeState *s,BOOL springBack) {
             [s.list layoutIfNeeded];
     }
 }
+// Use allocated Texture nodes only. Fit a bounded window around the
+// destination once and restore each original size constraint immediately.
+static NSDictionary *RVHomeFitRows(RVHomeState *s,RVHomeMeasure *m,RVHomePlan *start,
+                                    RVHomePlan *target,NSIndexPath *anchor) {
+    id map=RVObject(RVObject(s.list,"dataController"),"visibleMap");
+    if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@")) return nil;
+    CGFloat width=hcWidth(m.width,m.columns);
+    CGRect viewport=s.list.bounds;
+    CGFloat delta=target.cells[anchor].frame.origin.y-start.cells[anchor].frame.origin.y;
+    CGRect band=CGRectInset(CGRectOffset(viewport,0,delta),0,-viewport.size.height*.55);
+    NSMutableDictionary *heights=[NSMutableDictionary dictionary];
+    for (UICollectionViewLayoutAttributes *a in target.all) {
+        if (heights.count>=24) break;
+        if (a.representedElementCategory!=UICollectionElementCategoryCell ||
+            [m.roles[a.indexPath] integerValue]!=HCVideo || !CGRectIntersectsRect(band,a.frame)) continue;
+        @autoreleasepool {
+            id node=RVCommentRow(map,a.indexPath);
+            if (!RVCan(node,"constrainedSizeForCalculatedLayout",@"{?={CGSize=dd}{CGSize=dd}}@:") ||
+                !RVCan(node,"layoutThatFits:",@"@@:{?={CGSize=dd}{CGSize=dd}}")) continue;
+            RVAdSizeRange original=((RVAdSizeRange(*)(id,SEL))objc_msgSend)(node,
+                sel_registerName("constrainedSizeForCalculatedLayout"));
+            CGFloat old=start.cells[a.indexPath].frame.size.width;
+            if (!isfinite(original.max.width) || fabs(original.max.width-old)>1.1 ||
+                original.max.height<=width*.5625 || original.min.height>width*.5625) continue;
+            RVAdSizeRange fit=original;
+            fit.min.width=fit.max.width=width;
+            SEL selector=sel_registerName("layoutThatFits:");
+            @try {
+                id layout=((id(*)(id,SEL,RVAdSizeRange))objc_msgSend)(node,selector,fit);
+                if (RVCan(layout,"size",@"{CGSize=dd}@:")) {
+                    CGSize size=((CGSize(*)(id,SEL))objc_msgSend)(layout,sel_registerName("size"));
+                    if (fabs(size.width-width)<1.1 && size.height>width*.5625+24 && size.height<width*.5625+340)
+                        heights[a.indexPath]=@(size.height);
+                }
+            } @finally {
+                ((id(*)(id,SEL,RVAdSizeRange))objc_msgSend)(node,selector,original);
+            }
+        }
+    }
+    return heights;
+}
 static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint focus) {
     UICollectionView *list=s.list;
     int current=RVHomeColumns(list);
@@ -76,9 +117,16 @@ static RVHomePreview *RVHomePreviewPlan(RVHomeState *s,int destination,CGPoint f
     }
     s.seenLayouts[@(current)]=start;
     RVHomePlan *target=s.seenLayouts[@(destination)];
+    s.measuredHeights=0;
     if (!target || target.cells.count!=start.cells.count ||
         ![[NSSet setWithArray:target.cells.allKeys] isEqualToSet:[NSSet setWithArray:start.cells.allKeys]]) {
         target=RVHomeProject(s,m,source,size,YES);
+        if (target.cells[anchor]) {
+            @try { m.heights=RVHomeFitRows(s,m,start,target,anchor); }
+            @catch (NSException *ex) { m.heights=nil; }
+            s.measuredHeights=m.heights.count;
+            if (m.heights.count) target=RVHomeProject(s,m,source,size,YES);
+        }
     }
     if (!target.cells[anchor] || target.cells.count!=start.cells.count) return nil;
 

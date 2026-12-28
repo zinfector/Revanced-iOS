@@ -44,6 +44,7 @@ enum { UICollectionElementCategoryCell=0, UIUserInterfaceLayoutDirectionRightToL
 @implementation YTTopAlignGridCollectionViewLayout @end
 @interface RVHomeMeasure : NSObject
 @property(nonatomic,copy) NSDictionary *roles;
+@property(nonatomic,copy) NSDictionary *heights;
 @property(nonatomic) CGFloat width;
 @property(nonatomic) int columns;
 @property(nonatomic) NSUInteger videos;
@@ -147,6 +148,12 @@ int main(void) {
             CGRect x=[ahead.cells[key] frame],expected=[settled.cells[key] frame];
             assert(x.origin.x==expected.origin.x && fabs(x.origin.y-expected.origin.y)<.001);
         }
+        // A width-specific action band pushes every later row down.
+        UICollectionViewLayoutAttributes *extra=wide[2],*nextRow=wide[6];
+        m.heights=@{extra.indexPath:@(188.3333333333+44)};
+        RVHomePlan *taller=RVHomeProject(state,m,wide,CGSizeMake(440,y),YES);
+        assert(fabs([taller.cells[nextRow.indexPath] frame].origin.y-
+                    [ahead.cells[nextRow.indexPath] frame].origin.y-44)<.001);
         UICollectionViewLayoutAttributes *off=wide[16],*stage=[off copy];
         stage.frame=CGRectMake(0,50,440,343);
         layout.source=wide;state.mounts=@{off.indexPath:stage};
