@@ -1,0 +1,97 @@
+{
+  "version": "21.39.4",
+  "executable_sha256": "ca9e2f62bdd7fe612f9e7d9f14c395a3c50c9495b572328bd4abd981ed4ec5cf",
+  "hooks": [
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "insertSections:byPosition:error:",
+      "encoding": "B36@0:8@16i24^@28",
+      "imp": "0x1042502f0"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "insertSections:byRelativePositionInSectionList:error:",
+      "encoding": "B40@0:8@16@24^@32",
+      "imp": "0x1042503e0"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "insertContents:byPosition:inSection:error:",
+      "encoding": "@44@0:8@16i24@28^@36",
+      "imp": "0x1042509a8"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "insertContents:byRelativePosition:toTargetId:inSection:error:",
+      "encoding": "@52@0:8@16i24@28@36^@44",
+      "imp": "0x104250a64"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "insertBelowVisibleSectionInternal:",
+      "encoding": "@24@0:8@16",
+      "imp": "0x1042484c0"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "replaceEntry:withReplacementRenderer:inSectionController:undoKey:operation:",
+      "encoding": "@56@0:8@16@24@32@40@48",
+      "imp": "0x1042524f4"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "replaceSectionController:withItemSectionRenderer:",
+      "encoding": "v32@0:8@16@24",
+      "imp": "0x104249374"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "removeSectionsWithGroupIDs:startingWithTargetID:replaceWithSectionRenderer:undoKey:error:",
+      "encoding": "B56@0:8@16@24@32@40^@48",
+      "imp": "0x10424963c"
+    },
+    {
+      "class_name": "YTInnerTubeCollectionViewController",
+      "kind": "-",
+      "selector": "removeItemsWithGroupIds:startingWithTargetId:replaceWithRenderer:undoKey:error:",
+      "encoding": "@56@0:8@16@24@32@40^@48",
+      "imp": "0x104251844"
+    },
+    {
+      "class_name": "YTElementsCellController",
+      "kind": "-",
+      "selector": "initWithEntry:parentResponder:",
+      "encoding": "@32@0:8@16@24",
+      "imp": "0x100503814"
+    },
+    {
+      "class_name": "YTElementsCellController",
+      "kind": "-",
+      "selector": "viewSizeThatFits:",
+      "encoding": "{CGSize=dd}32@0:8{CGSize=dd}16",
+      "imp": "0x104242688"
+    },
+    {
+      "class_name": "YTElementsCellController",
+      "kind": "-",
+      "selector": "updateView:",
+      "encoding": "v24@0:8@16",
+      "imp": "0x104242684"
+    },
+    {
+      "class_name": "ELMCellNode",
+      "kind": "+",
+      "selector": "nodeBlockForEntry:responder:clientDataObservable:blockRegistry:blockRegistryProvider:",
+      "encoding": "@?56@0:8@16@24@32@40@48",
+      "imp": "0x100461bfc"
+    }
+  ]
+}

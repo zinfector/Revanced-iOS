@@ -53,6 +53,55 @@ static void RVDisplayValue(RVAdDisplayState *state,NSString *key,id value) {
     if (!state || !RVEnabled(@"diagnostics")) return;
     @synchronized(RVAdDisplayState.class) { state.values[key]=value; }
 }
+// The controller initializer and the Elements factory receive separate entries.
+// Keep the final node observation separate from earlier classification counters.
+static NSNumber *RVAdFactoryInstalled;
+static NSUInteger RVAdFactorySequence;
+static NSMutableArray *RVAdFactoryHistory;
+static void RVDisplaySetFactoryHook(BOOL installed) {
+    @synchronized(RVAdDisplayState.class) { RVAdFactoryInstalled=@(installed); }
+}
+static void RVDisplayFactorySample(NSUInteger sequence,NSUInteger generation,NSString *stage) {
+    if (!RVEnabled(@"diagnostics")) return;
+    @synchronized(RVAdDisplayState.class) {
+        if (!RVAdFactoryHistory) RVAdFactoryHistory=[NSMutableArray array];
+        if (RVAdFactoryHistory.count>=32) [RVAdFactoryHistory removeObjectAtIndex:0];
+        [RVAdFactoryHistory addObject:@{@"sample":@(sequence),@"context_generation":@(generation),
+            @"stage":stage,@"captured_at_epoch":@(NSDate.date.timeIntervalSince1970)}];
+    }
+}
+static NSString *RVDisplayNodeLayout(id node) {
+    // Called on main. Never force a prefetched node to create its backing view.
+    if (!node) return @"released";
+    if (!RVBool(node,"isNodeLoaded")) return @"unloaded";
+    if (!RVCan(node,"isLayerBacked",@"B@:") || RVBool(node,"isLayerBacked")) return @"view_unavailable";
+    UIView *view=RVObject(node,"view");
+    if (![view isKindOfClass:UIView.class] || !view.window) return @"unattached";
+    if (CGRectGetHeight(view.bounds)<=0) return @"zero_height";
+    if (view.hidden || view.alpha<=0) return @"hidden_with_height";
+    if (!CGRectIntersectsRect([view convertRect:view.bounds toView:view.window],view.window.bounds)) return @"offscreen";
+    return @"onscreen_with_height";
+}
+static id (^RVDisplayObserveAdFactory(id (^block)(void),RVAdDisplayState *state))(void) {
+    if (!RVEnabled(@"diagnostics")) return block;
+    NSUInteger sequence,generation=state.generation;
+    @synchronized(RVAdDisplayState.class) { sequence=++RVAdFactorySequence; }
+    RVDisplayFactorySample(sequence,generation,block ? @"empty_entry_forwarded" : @"factory_returned_nil");
+    if (!block) return nil;
+    return [^id(void) {
+        id node=block();
+        if (!RVEnabled(@"diagnostics")) return node;
+        RVDisplayFactorySample(sequence,generation,node ? @"node_created" : @"node_missing");
+        if (node) {
+            __weak id weakNode=node;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                if (!RVEnabled(@"diagnostics")) return;
+                RVDisplayFactorySample(sequence,generation,RVDisplayNodeLayout(weakNode));
+            });
+        }
+        return node;
+    } copy];
+}
 static NSDictionary *RVDisplaySnapshot(RVAdDisplayState *state,NSString *trigger) {
     @synchronized(RVAdDisplayState.class) {
         NSDictionary *values=state.values.copy ?: @{},*counts=state.counts.copy ?: @{};
@@ -88,7 +137,9 @@ static NSDictionary *RVDisplayReport(void) {
     @synchronized(RVAdDisplayState.class) {
         RVAdDisplayState *state=RVAdDisplayLastOwner;
         BOOL current=state.owner && objc_getAssociatedObject(state.owner,RVAdDisplayKey)==state;
-        return @{@"schema":@3,@"checkpoint_version":@5,@"enabled":@(RVEnabled(@"feed_ads")),
+        return @{@"schema":@3,@"checkpoint_version":@6,@"enabled":@(RVEnabled(@"feed_ads")),
+            @"elements_factory_installed":RVAdFactoryInstalled ?: NSNull.null,
+            @"elements_factory_history":RVAdFactoryHistory.copy ?: @[],
             @"last_managed_slot_checkpoint":RVAdDisplayLastManagedSlot ?: @{},
             @"managed_slot_history":RVAdManagedSlotHistory.copy ?: @[],
             @"structural_element_history":RVAdElementHistory.copy ?: @[],

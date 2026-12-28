@@ -42,18 +42,36 @@ static BOOL RVAdStructuralElement(id root,RVAdDisplayState *state,NSString *rout
     if (reject) { RVDisplayEvent(state,@"ad_classified",1);RVDisplayValue(state,@"last_rule",@"native_element_ad_logging"); }
     return reject;
 }
+// An empty renderer has no adLoggingData. Mark only a private copy so a cached
+// empty renderer used by YouTube for unrelated rows cannot inherit our policy.
+static const void *RVAdReplacementKey=&RVAdReplacementKey;
+static BOOL RVAdIsReplacement(id entry) {
+    id element=RVAdRootElement(entry);
+    return element && objc_getAssociatedObject(element,RVAdReplacementKey)!=nil;
+}
 static id RVAdEmptyElementRoot(id root,RVAdDisplayState *state,NSString *route) {
     if (!RVAdStructuralElement(root,state,route)) return root;
     id empty=RVObject(NSClassFromString(@"YTIElementRenderer"),"emptyCellElementRenderer");
     if (!RVAdIsClass(empty,@"YTIElementRenderer")) {
         RVDisplayEvent(state,@"structural_empty_contract_missing",1);RVDisplayValue(state,@"blocked_checkpoint",@"native_empty_element_missing");return root;
     }
+    id owned=[empty conformsToProtocol:@protocol(NSCopying)] ? [empty copy] : nil;
+    if (owned!=empty && RVAdIsClass(owned,@"YTIElementRenderer")) {
+        empty=owned;objc_setAssociatedObject(empty,RVAdReplacementKey,@YES,OBJC_ASSOCIATION_RETAIN);
+    } else RVDisplayEvent(state,@"structural_private_empty_unavailable",1);
     id result=empty;
     if (root!=RVAdRootElement(root)) {
         if (![root conformsToProtocol:@protocol(NSCopying)] || !RVAdResolve(root,"setElementRenderer:",@"v@:@")) {
             RVDisplayEvent(state,@"structural_union_copy_missing",1);RVDisplayValue(state,@"blocked_checkpoint",@"element_union_copy_missing");return root;
         }
-        result=[root copy];RVSetObject(result,"setElementRenderer:",empty);
+        result=[root copy];
+        if (!result || result==root || !RVAdResolve(result,"setElementRenderer:",@"v@:@")) {
+            RVDisplayEvent(state,@"structural_union_copy_missing",1);return root;
+        }
+        RVSetObject(result,"setElementRenderer:",empty);
+        if (RVAdRootElement(result)!=empty) {
+            RVDisplayEvent(state,@"structural_union_set_failed",1);return root;
+        }
     }
     RVDisplayEvent(state,@"structural_empty_renderer",1);
     RVDisplayStructuralCheckpoint(@{@"stage":@"mutation",@"route":route,@"mutation":@"native_empty_renderer",
@@ -62,6 +80,34 @@ static id RVAdEmptyElementRoot(id root,RVAdDisplayState *state,NSString *route) 
     return result;
 }
 static const void *RVAdHiddenElementKey=&RVAdHiddenElementKey;
+static const void *RVAdControllerEntryKey=&RVAdControllerEntryKey;
+static void RVAdRetireControllerEntry(id controller) {
+    if (!controller || !objc_getAssociatedObject(controller,RVAdControllerEntryKey)) return;
+    objc_setAssociatedObject(controller,RVAdControllerEntryKey,nil,OBJC_ASSOCIATION_RETAIN);
+    RVDisplayEvent(nil,@"retained_ad_entry_retired",1);
+}
+// Called with the section's content argument, even when the responder has
+// already received a different empty renderer at controller initialization.
+static id RVAdFactoryEntry(id entry,id responder,RVAdDisplayState *state,BOOL *suppressed) {
+    *suppressed=NO;
+    if (!RVEnabled(@"feed_ads")) return entry;
+    BOOL prefiltered=RVAdIsReplacement(entry);
+    id filtered=prefiltered ? entry : RVAdEmptyElementRoot(entry,state,@"elements_node_factory");
+    *suppressed=prefiltered || filtered!=entry;
+    if (*suppressed) {
+        RVDisplayEvent(state,prefiltered ? @"elements_factory_ad_presubstituted" : @"elements_factory_ad_substituted",1);
+    } else {
+        RVAdRetireControllerEntry(responder);
+    }
+    return filtered;
+}
+static BOOL RVAdCollapseController(id controller,NSString *route) {
+    id marker=objc_getAssociatedObject(controller,RVAdControllerEntryKey);
+    id entry=RVObject(controller,"elementEntry");
+    if (marker && marker!=entry) RVAdRetireControllerEntry(controller);
+    if (!RVEnabled(@"feed_ads")) return NO;
+    return (marker && marker==entry) || RVAdStructuralElement(entry,nil,route);
+}
 static void RVInstallStructuralAdCells(void) {
     // The ad subclass calls this native superclass initializer before binding its
     // renderer API. Keep a real controller and native layout/disposal semantics.
@@ -71,7 +117,15 @@ static void RVInstallStructuralAdCells(void) {
             RVDisplayEvent(state,@"native_element_cell_consumed",1);
             id filtered=RVAdEmptyElementRoot(entry,state,@"native_cell_initialization");
             if (filtered!=entry) RVDisplayEvent(state,@"native_cell_ad_fallback",1);
-            return ((id(*)(id,SEL,id,id))original)(object,sel,filtered,parent);
+            id controller=((id(*)(id,SEL,id,id))original)(object,sel,filtered,parent);
+            // Keep only the exact replacement identity. A later binding to
+            // another entry automatically loses this sizing and hiding rule.
+            if (controller && (filtered!=entry || RVAdIsReplacement(filtered))) {
+                id replacement=RVAdRootElement(filtered);
+                if (replacement && RVObject(controller,"elementEntry")==replacement)
+                    objc_setAssociatedObject(controller,RVAdControllerEntryKey,replacement,OBJC_ASSOCIATION_RETAIN);
+            }
+            return controller;
         };
     });
     // Retained native controllers may outlive a model refresh. Collapse only an
@@ -79,7 +133,7 @@ static void RVInstallStructuralAdCells(void) {
     RVAdHook(@"YTElementsCellController",@"viewSizeThatFits:",@"{CGSize=dd}@:{CGSize=dd}",NO,^id(IMP original,SEL sel) {
         return ^CGSize(id controller,CGSize constraint) {
             CGSize result=((CGSize(*)(id,SEL,CGSize))original)(controller,sel,constraint);
-            if (!RVAdStructuralElement(RVObject(controller,"elementEntry"),nil,@"retained_cell_size")) return result;
+            if (!RVAdCollapseController(controller,@"retained_cell_size")) return result;
             RVDisplayEvent(nil,@"retained_ad_cell_collapsed",1);return CGSizeZero;
         };
     });
@@ -95,7 +149,7 @@ static void RVInstallStructuralAdCells(void) {
             }
             ((void(*)(id,SEL,id))original)(controller,sel,view);
             if (!NSThread.isMainThread || ![view isKindOfClass:UIView.class]) return;
-            BOOL ad=RVAdStructuralElement(RVObject(controller,"elementEntry"),nil,@"retained_cell_view");
+            BOOL ad=RVAdCollapseController(controller,@"retained_cell_view");
             if (ad) {
                 objc_setAssociatedObject(view,RVAdHiddenElementKey,@([view isHidden]),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [(UIView *)view setHidden:YES];RVDisplayEvent(nil,@"retained_ad_cell_hidden",1);

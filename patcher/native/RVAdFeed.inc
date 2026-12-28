@@ -37,16 +37,21 @@ static NSString *RVAdSetter(NSString *field) {
 }
 #include "RVShortsLayout.inc"
 #include "RVAdElements.inc"
-static BOOL RVAdFeedKind(id item,NSString **reason,RVAdDisplayState *state) {
+static BOOL RVAdTypedFeedKind(id item,NSString **reason) {
     if (!item) return NO;
-    if (RVAdStructuralElement(item,state,@"feed_classification")) { if (reason) *reason=@"native_element_ad_logging";return YES; }
     for (RVAdField *field in RVAdFieldAccessors[NSStringFromClass([item class])]) {
         if (((BOOL(*)(id,SEL))objc_msgSend)(item,field.selector)) { if (reason) *reason=field.name;return YES; }
     }
     return NO;
 }
+static BOOL RVAdFeedKind(id item,NSString **reason,RVAdDisplayState *state) {
+    if (RVAdStructuralElement(item,state,@"feed_classification")) { if (reason) *reason=@"native_element_ad_logging";return YES; }
+    return RVAdTypedFeedKind(item,reason);
+}
 @interface RVAdFeedWalk : NSObject
 @property(nonatomic) NSUInteger budget;
+@property(nonatomic,copy) NSString *mutationRoute;
+@property(nonatomic) BOOL preserveLegacyCompaction;
 @property(nonatomic,strong) NSHashTable *visiting;
 @property(nonatomic,strong) NSMapTable *copies;
 @property(nonatomic,strong) RVAdDisplayState *state;
@@ -70,12 +75,16 @@ static NSArray *RVAdFilterEntries(NSArray *entries,NSUInteger depth,RVAdFeedWalk
     if (entries.count>4096 || depth>8) { RVAdEvent(nil,@"feed_budget_passthrough",1);RVDisplayEvent(walk.state,@"budget_passthrough",1);RVDisplayValue(walk.state,@"blocked_checkpoint",@"budget_exhausted");return entries; }
     RVDisplayEvent(walk.state,@"input_entries",entries.count);
     NSMutableArray *result=[NSMutableArray arrayWithCapacity:entries.count];BOOL changed=NO;
+    // Keep the existing Shorts and typed-ad rules on absolute inserts. New
+    // mutation paths may only substitute a verified Elements entry in place.
+    BOOL compact=!walk.mutationRoute || walk.preserveLegacyCompaction;
     for (id item in entries) {
         if (!walk.budget) { RVDisplayEvent(walk.state,@"budget_passthrough",1);RVDisplayValue(walk.state,@"blocked_checkpoint",@"budget_exhausted");[result addObject:item];continue; }
         walk.budget--;NSString *reason=nil;
-        NSString *shorts=RVShortsRowKind(item);
+        NSString *shorts=compact ? RVShortsRowKind(item) : nil;
         if (shorts) { RVShortsEvent(@"feed_row_removed");RVShortsEvent([@"feed_removed_" stringByAppendingString:shorts]);changed=YES;continue; }
-        if (RVEnabled(@"feed_ads") && RVAdFeedKind(item,&reason,walk.state)) {
+        if (compact && RVEnabled(@"feed_ads") &&
+            (walk.mutationRoute ? RVAdTypedFeedKind(item,&reason) : RVAdFeedKind(item,&reason,walk.state))) {
             RVAdEvent(nil,@"feed_ad_input",1);RVAdEvent(nil,@"feed_removed",1);RVAdEvent(nil,[@"feed_removed_" stringByAppendingString:reason],1);
             RVDisplayValue(walk.state,@"last_mutation",@"typed_removal");RVDisplayEvent(walk.state,@"ad_classified",1);RVDisplayEvent(walk.state,@"removed_entries",1);
             RVDisplayValue(walk.state,@"last_rule",reason);
@@ -86,7 +95,7 @@ static NSArray *RVAdFilterEntries(NSArray *entries,NSUInteger depth,RVAdFeedWalk
             changed=YES;continue;
         }
         id updated=RVAdFilterModel(item,depth+1,walk);
-        if (updated!=item && RVAdBareEmptySection(updated)) { RVAdEvent(nil,@"feed_bare_section_collapsed",1);changed=YES;continue; }
+        if (compact && updated!=item && RVAdBareEmptySection(updated)) { RVAdEvent(nil,@"feed_bare_section_collapsed",1);changed=YES;continue; }
         changed|=updated!=item;[result addObject:updated];
     }
     RVDisplayEvent(walk.state,@"surviving_entries",result.count);
@@ -94,8 +103,18 @@ static NSArray *RVAdFilterEntries(NSArray *entries,NSUInteger depth,RVAdFeedWalk
 }
 static id RVAdFilterModel(id model,NSUInteger depth,RVAdFeedWalk *walk) {
     if (!model) return model;
-    id blank=RVAdEmptyElementRoot(model,walk.state,@"model_root");
-    if (blank!=model) return blank;
+    id blank=RVAdEmptyElementRoot(model,walk.state,walk.mutationRoute ?: @"model_root");
+    if (blank!=model) {
+        if (walk.mutationRoute) RVDisplayEvent(walk.state,@"mutation_entries_substituted",1);
+        return blank;
+    }
+    // An unrelated legacy ad union cannot be replaced with an Elements
+    // renderer without a verified native conversion and undo contract.
+    if (walk.mutationRoute && !walk.preserveLegacyCompaction && RVAdTypedFeedKind(model,NULL)) {
+        RVDisplayEvent(walk.state,@"mutation_unsupported_typed_ad",1);
+        RVDisplayValue(walk.state,@"blocked_checkpoint",@"unsupported_typed_replacement");
+        return model;
+    }
     NSString *name=NSStringFromClass([model class]);NSArray *fields=RVAdFeedChildren()[name];
     if (!fields) return model;
     id cached=[walk.copies objectForKey:model];if (cached) return cached;
@@ -113,9 +132,12 @@ static id RVAdFilterModel(id model,NSUInteger depth,RVAdFeedWalk *walk) {
         }
         id child=RVObject(model,field.UTF8String);id filtered=repeated ? RVAdFilterEntries(child,depth+1,walk) : RVAdFilterModel(child,depth+1,walk);
         if (filtered==child) continue;
-        if (result==model) result=[model copy];
+        if (result==model) {
+            result=[model copy];
+            if (!result || result==model) { RVDisplayEvent(walk.state,@"copy_contract_missing",1);result=model;break; }
+        }
         // Clear only a serialization-proven bare message; functional headers/tokens survive.
-        if (!repeated && RVAdBareEmptySection(filtered)) filtered=nil;
+        if ((!walk.mutationRoute || walk.preserveLegacyCompaction) && !repeated && RVAdBareEmptySection(filtered)) filtered=nil;
         RVSetObject(result,setter.UTF8String,filtered);
     }
     [walk.visiting removeObject:model];[walk.copies setObject:result forKey:model];
@@ -133,6 +155,7 @@ static id RVAdFilterIncoming(id owner,id entries,NSString *route) {
     return RVAdFilterEntries(entries,0,walk);
 }
 #include "RVAdDisplay.inc"
+#include "RVAdMutations.inc"
 static BOOL RVAdElementReject(NSData *data) {
     if (!RVEnabled(@"feed_ads") || !RVDataMatches(data,RVSetting(@"feed_patterns"))) return NO;
     RVAdEvent(nil,@"element_pattern_candidate",1);RVDisplayEvent(nil,@"element_pattern_candidate",1);
@@ -192,37 +215,7 @@ static void RVInstallFeed(void) {
             RVDisplayEvent(RVDisplayState(controller,NO),@"original_append_forwarded",1);RVDisplayCapture(RVDisplayState(controller,NO),@"append_sections");
         };
     });
-    RVAdHook(@"YTInnerTubeCollectionViewController",@"insertSections:byPosition:error:",@"B@:@i^@",NO,^id(IMP original,SEL sel) {
-        return ^BOOL(id controller,id entries,int position,id __autoreleasing *error) {
-            id filtered=RVAdFilterIncoming(controller,entries,@"insert_sections");
-            BOOL result=((BOOL(*)(id,SEL,id,int,id __autoreleasing *))original)(controller,sel,filtered,position,error);
-            RVDisplayEvent(RVDisplayState(controller,NO),@"original_insert_sections_forwarded",1);
-            RVDisplayValue(RVDisplayState(controller,NO),@"native_insert_succeeded",@(result));RVDisplayCapture(RVDisplayState(controller,NO),@"insert_sections");return result;
-        };
-    });
-    RVAdHook(@"YTInnerTubeCollectionViewController",@"insertContents:byPosition:inSection:error:",@"@@:@i@^@",NO,^id(IMP original,SEL sel) {
-        return ^id(id controller,id entries,int position,id section,id __autoreleasing *error) {
-            id filtered=RVAdFilterIncoming(controller,entries,@"insert_contents");
-            id result=((id(*)(id,SEL,id,int,id,id __autoreleasing *))original)(controller,sel,filtered,position,section,error);
-            RVDisplayEvent(RVDisplayState(controller,NO),@"original_insert_contents_forwarded",1);
-            RVDisplayValue(RVDisplayState(controller,NO),@"native_insert_result_present",@(result!=nil));RVDisplayCapture(RVDisplayState(controller,NO),@"insert_contents");return result;
-        };
-    });
-    RVAdHook(@"YTInnerTubeCollectionViewController",@"replaceEntry:withReplacementRenderer:inSectionController:undoKey:operation:",@"@@:@@@@@",NO,^id(IMP original,SEL sel) {
-        return ^id(id controller,id entry,id replacement,id section,id undo,id operation) {
-            RVAdFeedWalk *walk=RVAdNewWalk(controller,NO,@"replace_entry");NSString *reason=nil;id filtered=replacement;
-            if (RVEnabled(@"feed_ads")) {
-                if (RVAdFeedKind(replacement,&reason,walk.state)) {
-                    filtered=RVAdEmptyElementRoot(replacement,walk.state,@"replacement_root");
-                    if (filtered==replacement) { RVDisplayEvent(walk.state,@"unsupported_ad_replacement",1);RVDisplayValue(walk.state,@"blocked_checkpoint",@"unsupported_typed_replacement"); }
-                }
-                else filtered=RVAdFilterModel(replacement,0,walk);
-            }
-            // Do not invent native undo/removal results for an advertising root.
-            id result=((id(*)(id,SEL,id,id,id,id,id))original)(controller,sel,entry,filtered,section,undo,operation);
-            RVDisplayEvent(walk.state,@"original_replace_forwarded",1);RVDisplayCapture(walk.state,@"replace_entry");return result;
-        };
-    });
+    RVInstallAdMutations();
     for (NSString *cls in @[@"YTSectionListViewController",@"YTInnerTubeCollectionViewController"]) RVAdHook(cls,@"viewDidAppear:",@"v@:B",NO,^id(IMP original,SEL sel) {
         return ^(id controller,BOOL animated) {
             ((void(*)(id,SEL,BOOL))original)(controller,sel,animated);

@@ -891,12 +891,18 @@ static void RVInstallDeArrowUI(void) {
             @finally { RVDAUISection=prior;RVDAUIIndex=old; }
         };
     });
-    RVDAUIHook(@"ELMCellNode",@"nodeBlockForEntry:responder:clientDataObservable:blockRegistry:blockRegistryProvider:",@"@?@:@@@@@",YES,^id(IMP original,SEL sel) {
+    BOOL factoryInstalled=RVDAUIHook(@"ELMCellNode",@"nodeBlockForEntry:responder:clientDataObservable:blockRegistry:blockRegistryProvider:",@"@?@:@@@@@",YES,^id(IMP original,SEL sel) {
         return ^id(id cls,id entry,id responder,id observable,id registry,id provider) {
             RVDADiagCount(@"native.elements_factory_entered");
-            RVDAUIBinding *state=RVDAUIBind(responder,entry,RVDAUISection,RVDAUIIndex);
-            id next=state ? RVDAUIProjectedEntry(state) : entry;
+            // The section passes its original view-model entry separately from
+            // the controller. Filter that argument before any DeArrow projection.
+            RVAdDisplayState *adState=RVEnabled(@"feed_ads") && RVEnabled(@"diagnostics") ? RVDisplayState(RVDAUISection,NO) : nil;
+            BOOL suppressed=NO;
+            id filtered=RVAdFactoryEntry(entry,responder,adState,&suppressed);
+            RVDAUIBinding *state=suppressed ? nil : RVDAUIBind(responder,entry,RVDAUISection,RVDAUIIndex);
+            id next=state ? RVDAUIProjectedEntry(state) : filtered;
             id (^native)(void)=((id(*)(id,SEL,id,id,id,id,id))original)(cls,sel,next,responder,observable,registry,provider);
+            if (suppressed) return RVDisplayObserveAdFactory(native,adState);
             RVDANestedInput *nested=!state ? objc_getAssociatedObject(responder,RVDANestedInputKey) : nil;
             if (nested && nested.entry==entry && native) {
                 return [^id(void) {
@@ -942,6 +948,7 @@ static void RVInstallDeArrowUI(void) {
             } copy];
         };
     });
+    RVDisplaySetFactoryHook(factoryInstalled);
     RVDAUIHook(@"YTSectionController",@"updateCell:forIndex:",@"v@:@q",NO,^id(IMP original,SEL sel) {
         return ^(id section,id cell,NSInteger index) {
             RVDADiagCount(@"native.section_cell_update_entered");

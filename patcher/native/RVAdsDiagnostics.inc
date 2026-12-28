@@ -122,7 +122,7 @@ static NSDictionary *RVAdReport(void) {
         NSString *block=!RVEnabled(@"diagnostics") ? @"diagnostics_disabled" : !state ? @"controller_lease_missing" :
             ![state.gate isEqual:@"ready"] ? state.gate ?: @"response_resolution_missing" : !owned ? @"response_owner_mismatch" :
             !matches ? @"foreground_surface_snapshot_missing" : visible[@"first_blocked_checkpoint"];
-        return @{@"schema":@5,@"diagnostics_revision":@"adblock-checkpoints-5",@"build_source_sha256":RV_BUILD_SOURCE_SHA256,
+        return @{@"schema":@5,@"diagnostics_revision":@"adblock-checkpoints-6",@"build_source_sha256":RV_BUILD_SOURCE_SHA256,
             @"diagnostics_enabled":@(RVEnabled(@"diagnostics")),@"profile_accepted":@(RVCompatible),
             @"video_ads_enabled":@(RVEnabled(@"video_ads")),@"feed_ads_enabled":@(RVEnabled(@"feed_ads")),
             @"shorts_ads_enabled":@(RVEnabled(@"shorts_ads")),@"requested_strategy":RVSetting(@"ad_strategy") ?: @"response",
@@ -151,5 +151,5 @@ static NSDictionary *RVAdReport(void) {
 }
 static NSString *RVAdSummary(void) {
     NSDictionary *report=RVAdReport();
-    return [NSString stringWithFormat:@"Ad-block checkpoint: %@\nDiagnostics: adblock-checkpoints-5\n\n",report[@"first_blocked_checkpoint"]];
+    return [NSString stringWithFormat:@"Ad-block checkpoint: %@\nDiagnostics: adblock-checkpoints-6\n\n",report[@"first_blocked_checkpoint"]];
 }
