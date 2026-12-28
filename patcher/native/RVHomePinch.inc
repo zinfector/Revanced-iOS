@@ -18,6 +18,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
 @property(nonatomic) CFTimeInterval deadline,lastFrame,sampledAt;
 @property(nonatomic) CGFloat releaseY,lastSpan,lastScale,spanVelocity;
 @property(nonatomic) int destination;
+@property(nonatomic) BOOL retriedPreview;
 @property(nonatomic,weak) CALayer *probe;
 @property(nonatomic) CGFloat previousWidth,progress,initialSpan,touchSpan;
 @property(nonatomic,weak) UITouch *firstTouch;
@@ -39,17 +40,25 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     self.spanVelocity=isfinite(speed) ? speed : 0;
     self.lastSpan=span;self.lastScale=g.scale;self.sampledAt=CACurrentMediaTime();
 }
-- (void)advance:(CGFloat)dt force:(BOOL)force {
-    CGFloat span=[self span];
+- (void)advanceAt:(CFTimeInterval)now force:(BOOL)force touch:(BOOL)touch {
+    // The recognizer reports a reliable span in its touch callback. Between
+    // events the display link can finish catching up to that exact sample.
+    CGFloat span=self.lastSpan;
     if (span<=0 || !isfinite(span)) return;
-    CGFloat goal=hcTravel(self.initialSpan,span,self.columns,self.maximum);
+    CGFloat goal=hcFeedback(self.initialSpan,span,self.columns,self.maximum);
     CGFloat previous=self.progress;
-    CGFloat next=hcFollow(previous,goal,dt);
     RVHomeState *state=RVHomeGet(self.list);
+    CGFloat dt=now-self.lastFrame;
+    if (!state.preview) dt=MAX(dt,1./90);
+    if (!force && dt<.002) return;
+    CGFloat next=hcFollow(previous,goal,dt);
     if (!force && next==previous && (state.preview || !next)) return;
+    self.lastFrame=now;
     RVHomePreviewScale(self.list,hcPreviewScale(next),self.focus);
     self.progress=state.preview ? next : 0;
-    if (state.preview && dt>0) {
+    if (state.preview && dt>0 && next!=previous) {
+        if (touch) state.touchUpdates++;
+        state.lastInteractiveFraction=next;
         state.preview.velocity=(fabs(next)-fabs(previous))/dt;
         state.preview.lastMotion=CACurrentMediaTime();
     }
@@ -75,6 +84,15 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     }
     if (list.tracking || list.dragging || s.dirty || s.changing || RVHomeUpdating(list)) return;
     if (list.decelerating) [list setContentOffset:list.contentOffset animated:NO];
+    // A flick may end before the first safe collection layout. Give it
+    // one animated handoff now instead of jumping directly to remeasurement.
+    if (!s.preview && !self.retriedPreview && !UIAccessibilityIsReduceMotionEnabled() &&
+        self.deadline-link.timestamp>.34) {
+        self.retriedPreview=YES;s.previewRetries++;
+        CGFloat seed=self.destination>self.columns ? -.04 : .04;
+        RVHomePreviewScale(list,hcPreviewScale(seed),self.focus);
+        if (s.preview) { RVHomeGestureEnded(list,YES);return; }
+    }
     if (s.preview.finishing) return;
     [link invalidate];self.pending=nil;
     NSUInteger serial=s.serial;
@@ -120,9 +138,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         }
         self.probe=sample;self.previousWidth=width;state.displayedWidth=width;
     } else self.probe=nil;
-    CGFloat dt=link.targetTimestamp-self.lastFrame;
-    self.lastFrame=link.targetTimestamp;
-    [self advance:dt force:refresh || preview.incomplete];
+    [self advanceAt:CACurrentMediaTime() force:refresh || preview.incomplete touch:NO];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     UICollectionView *list=self.list;
@@ -198,8 +214,9 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
             self.touchSpan=0;self.progress=0;
             self.lastSpan=0;self.lastScale=0;self.spanVelocity=0;self.sampledAt=0;
             [self samplePinch];
-            [self advance:1./120 force:YES];
-            self.lastFrame=CACurrentMediaTime();
+            state.lastInteractiveFraction=0;
+            self.lastFrame=self.sampledAt-1./90;
+            [self advanceAt:self.sampledAt force:YES touch:YES];
             CADisplayLink *link=[CADisplayLink displayLinkWithTarget:self selector:@selector(trackFrame:)];
             self.trackingLink=link;
             RVHomeStartFrames(link,list);
@@ -211,7 +228,10 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
         if (gesture.numberOfTouches>2 || self.generation!=RVHomeGeneration(owner) ||
             !CGSizeEqualToSize(self.size,list.bounds.size)) {
             self.armed=NO;RVHomeGestureEnded(list,NO);
-        } else [self samplePinch];
+        } else if (gesture.numberOfTouches==2) {
+            [self samplePinch];
+            [self advanceAt:self.sampledAt force:NO touch:YES];
+        }
         return;
     }
     self.armed=NO;
@@ -245,7 +265,7 @@ static const void *RVHomePinchKey=&RVHomePinchKey;
     RVHomeGestureEnded(list,next!=self.columns);
     if (next!=self.columns && next>=1 && next<=self.maximum && state) {
         state.requests++;
-        self.pending=state;self.destination=next;self.releaseY=list.contentOffset.y;
+        self.pending=state;self.destination=next;self.releaseY=list.contentOffset.y;self.retriedPreview=NO;
         self.deadline=CACurrentMediaTime()+.7;
         CADisplayLink *link=[CADisplayLink displayLinkWithTarget:self selector:@selector(commitFrame:)];
         self.commitLink=link;

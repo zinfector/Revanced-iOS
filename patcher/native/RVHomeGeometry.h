@@ -104,13 +104,28 @@ static inline double hcTravel(double start,double span,int current,int maximum) 
     double full=hcTravelDistance(start,span<start);
     return fmax(-1,fmin(1,(span-start)/full));
 }
+// Keep the first quarter linear. Continue with the same slope at the
+// join, leaving the exact endpoint to the release animation. The former
+// full-travel distance now shows 62.5%, twice that distance shows 77.5%.
+static inline double hcFeedback(double start,double span,int current,int maximum) {
+    double travel=hcTravel(start,span,current,maximum);
+    if (fabs(travel)<=.25) return travel;
+    double distance=fabs(span-start)/hcTravelDistance(start,span<start);
+    return copysign(1-.5625/(distance+.5),travel);
+}
 static inline double hcFollow(double previous,double goal,double dt) {
-    // Filter touch noise in seconds, including on variable-refresh displays.
+    // Bound large jumps by elapsed time on variable-refresh displays.
     double delta=goal-previous;
     if (fabs(delta)<.0008) return goal;
-    dt=fmin(1./30,fmax(1./240,dt));
-    double limit=fmin(.18,dt/.105);
-    return previous+fmax(-limit,fmin(limit,-expm1(-dt/.021)*delta));
+    dt=fmin(1./30,fmax(0,dt));
+    double limit=fmin(.14,dt/.125);
+    // Small movements and reversals should respond on the touch itself.
+    if (fabs(delta)<=limit) return goal;
+    return previous+copysign(limit,delta);
+}
+// Do not skip the middle of a release if preparing cells took a frame.
+static inline double hcSettleTime(double elapsed,double dt) {
+    return elapsed+fmax(0,fmin(dt,1./40));
 }
 // Velocity is in grid steps per second. Only project a recent flick in
 // the direction of travel, never a held pinch or a reversing movement.

@@ -53,6 +53,8 @@
 @property(nonatomic) NSUInteger trackedFrames,presentedSteps;
 @property(nonatomic) NSUInteger advancingSteps,returningSteps;
 @property(nonatomic) NSUInteger flicks,completedSnaps,expiredSnaps;
+@property(nonatomic) NSUInteger touchUpdates,previewRetries,settleSteps;
+@property(nonatomic) CGFloat lastInteractiveFraction;
 @property(nonatomic) CGFloat releaseTravel,releaseVelocity;
 @property(nonatomic) int snapTarget;
 @property(nonatomic) CGFloat displayedWidth;

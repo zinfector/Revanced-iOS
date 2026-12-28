@@ -36,6 +36,39 @@ int main(void) {
     CHECK(hcTravel(100,101,1,3)==0 && hcTravel(100,99,3,3)==0);
     CHECK(hcTravel(100,71,1,3)==-.5 && hcTravel(100,129,2,3)==.5);
     CHECK(hcTravel(0,50,1,3)==0 && hcTravel(100,NAN,2,3)==0);
+    CHECK(hcFeedback(100,90,3,3)==0 && hcFeedback(100,110,1,3)==0);
+    CHECK(hcFeedback(0,0,2,3)==0 && hcFeedback(100,NAN,2,3)==0);
+    CHECK(hcFeedback(100,42,2,3)==-.625 && hcFeedback(100,158,2,3)==.625);
+    CHECK(fabs(hcFeedback(100,216,2,3)-.775)<1e-6);
+    CHECK(hcFollow(.25,.24,1./120)==.24);
+    CHECK(hcSettleTime(0,.35)==.025 && hcSettleTime(.05,-.01)==.05);
+    for (int hz=60;hz<=120;hz+=60) for (int sign=-1;sign<=1;sign+=2) {
+        double progress=0;
+        for (int tick=1;tick<=hz;tick++) {
+            double offset=fmin(1,fmin(tick*3./hz,(hz-tick)*3./hz))*90;
+            double goal=hcFeedback(170,170+sign*offset,2,3);
+            double next=hcFollow(progress,goal,1./hz);
+            if (tick<=hz/3) CHECK(sign*next>sign*progress);
+            else if (tick<=hz*2/3) CHECK(next==progress && fabs(next)<.75);
+            else CHECK(sign*next<sign*progress);
+            progress=next;
+        }
+        CHECK(progress==0);
+    }
+    for (int sign=-1;sign<=1;sign+=2) for (int start=80;start<=360;start+=10) {
+        double previous=0;
+        for (int d=1;d<=((sign<0) ? start-1 : 300);d++) {
+            double span=start+sign*d;
+            double progress=sign*hcFeedback(start,span,2,3);
+            CHECK(progress>previous && progress<1 && progress-previous<.018);
+            if (d==60) CHECK(progress>.4 && progress<.65);
+            previous=progress;
+        }
+        double step=hcTravelDistance(start,sign<0);
+        double halfway=start+sign*step*.51;
+        CHECK(fabs(hcFeedback(start,halfway,2,3))<.5);
+        CHECK(hcRelease(2,3,hcTravel(start,halfway,2,3),0,1)==2-sign);
+    }
     CHECK(hcRelease(2,3,-.50,0,1)==3 && hcRelease(2,3,.50,0,1)==1);
     CHECK(hcRelease(2,3,.49,0,0)==2 && hcRelease(2,3,-.49,0,0)==2);
     CHECK(hcRelease(2,3,-.18,-5,.02)==3 && hcRelease(2,3,.18,5,.02)==1);

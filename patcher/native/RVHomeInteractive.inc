@@ -13,7 +13,7 @@
 @property(nonatomic,strong) NSHashTable<UICollectionViewCell *> *cells;
 @property(nonatomic,weak) RVHomeState *owner;
 @property(nonatomic,weak) CADisplayLink *returnLink;
-@property(nonatomic) CFTimeInterval began;
+@property(nonatomic) CFTimeInterval lastTick,elapsed;
 @property(nonatomic) CGFloat initial,velocity,duration;
 @property(nonatomic) CFTimeInterval lastMotion;
 @property(nonatomic) BOOL finishing;
@@ -249,12 +249,14 @@ static void RVHomePreviewScale(UICollectionView *list,CGFloat scale,CGPoint focu
     RVHomeState *state=self.owner;
     UICollectionView *list=state.list;
     if (state.preview!=self) { [link invalidate];return; }
-    CGFloat elapsed=link.targetTimestamp-self.began;
+    CGFloat elapsed=hcSettleTime(self.elapsed,link.targetTimestamp-self.lastTick);
+    self.lastTick=link.targetTimestamp;self.elapsed=elapsed;
     if ((!self.finishing && elapsed>=self.duration) || !list.window || state.dirty || state.changing || RVHomeUpdating(list) ||
         self.generation!=RVHomeGeneration(state.owner)) {
         RVHomeEndPreview(state,NO);return;
     }
     CGFloat p=hcSettle(self.initial,self.finishing ? 1 : 0,self.velocity,self.duration,elapsed);
+    state.settleSteps++;
     RVHomePreviewScale(list,hcPreviewScale(self.destination>RVHomeColumns(list) ? -p : p),CGPointZero);
     if (elapsed>=self.duration) { [link invalidate];self.returnLink=nil;self.finishing=NO; }
 }
@@ -271,9 +273,9 @@ static void RVHomeSettle(RVHomeState *s,BOOL finish) {
         RVHomeUpdating(s.list) || p.generation!=RVHomeGeneration(s.owner)) {
         RVHomeEndPreview(s,NO);return;
     }
-    p.owner=s;p.initial=p.fraction;p.began=CACurrentMediaTime();p.finishing=finish;
-    if (p.began-p.lastMotion>.055) p.velocity=0;
-    p.duration=.085+.105*sqrt(finish ? 1-p.initial : p.initial);
+    p.owner=s;p.initial=p.fraction;p.lastTick=CACurrentMediaTime();p.elapsed=0;p.finishing=finish;
+    if (p.lastTick-p.lastMotion>.055) p.velocity=0;
+    p.duration=.115+.145*sqrt(finish ? 1-p.initial : p.initial);
     CADisplayLink *link=[CADisplayLink displayLinkWithTarget:p selector:@selector(settleFrame:)];
     p.returnLink=link;
     RVHomeStartFrames(link,s.list);
