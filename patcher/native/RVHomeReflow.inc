@@ -124,10 +124,12 @@ static RVHomeCaption *RVHomeMakeCaption(UICollectionView *list,UICollectionViewC
         id map=RVObject(RVObject(list,"dataController"),"visibleMap");
         if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@")) return nil;
         id root=RVCommentRow(map,path);
+        if (RVHomeReclaim(root,cell)) RVHomeGet(list).reclaimedText++;
         CGFloat first=CGFLOAT_MAX,second=CGFLOAT_MAX;
         for (id node in RVCommentTextNodes(root)) {
             if (!RVBool(node,"isNodeLoaded")) continue;
             CALayer *p=RVObject(node,"layer");
+            if (RVHomeReclaim(p,cell)) RVHomeGet(list).reclaimedText++;
             if (![p isKindOfClass:CALayer.class] || !RVHomeDescends(p,cell.layer) || p.hidden || p.opacity<.05) continue;
             CGRect f=[cell.layer convertRect:p.bounds fromLayer:p];
             CGFloat x=rtl ? width-CGRectGetMaxX(f) : f.origin.x;
@@ -247,7 +249,8 @@ static RVHomeCaption *RVHomeMakeCaption(UICollectionView *list,UICollectionViewC
     v.crop=[CALayer layer];v.crop.backgroundColor=UIColor.blackColor.CGColor;
     v.crop.frame=CGRectMake(0,0,width,thumb);
     objc_setAssociatedObject(cell,&RVHomeCaptionKey,v,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    cell.layer.mask=v.crop;[list addSubview:v];return v;
+    [list addSubview:v];v.layer.zPosition=2;
+    cell.layer.mask=v.crop;return v;
 }
 static void RVHomeLayoutCaption(RVHomeCaption *v,HCFrame f,CGFloat p) {
     CGFloat thumb=f.w*.5625,h=f.h-thumb;

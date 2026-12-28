@@ -10,6 +10,47 @@
 static void RVLog(NSString *s) {}
 #include "../native/RVRuntime.inc"
 
+@interface UICollectionViewCell : NSObject @end
+@implementation UICollectionViewCell @end
+@interface CALayer : NSObject
+@property(nonatomic) float opacity;
+@property(nonatomic) CGAffineTransform affineTransform;
+@end
+@implementation CALayer @end
+@interface UILabel : NSObject
+@property(nonatomic) BOOL removed;
+@end
+@implementation UILabel
+- (void)removeFromSuperview { self.removed=YES; }
+@end
+#include "../native/RVHomeCardOwner.inc"
+
+static void checkReuse(void) {
+    NSObject *node=[NSObject new];
+    UICollectionViewCell *first=[UICollectionViewCell new],*second=[UICollectionViewCell new];
+    CALayer *title=[CALayer new],*channel=[CALayer new],*icon=[CALayer new];
+    RVHomeCardStyle *a=[RVHomeCardStyle new];
+    a.root=node;a.title=title;a.channel=channel;a.avatar=icon;
+    a.label=[UILabel new];a.byline=[UILabel new];
+    a.opacity=1;a.channelOpacity=.8f;
+    a.moved=CGAffineTransformMakeScale(.5,.5);icon.affineTransform=a.moved;
+    RVHomeBindStyle(first,a);
+    assert(!RVHomeReclaim(node,first));
+    assert(RVHomeReclaim(node,second));
+    assert(a.label.removed && a.byline.removed && title.opacity==1 && channel.opacity==.8f);
+    assert(CGAffineTransformIsIdentity(icon.affineTransform) && !RVHomeLayerStyle(title));
+    RVHomeCardStyle *b=[RVHomeCardStyle new];b.root=node;b.title=title;b.opacity=1;
+    RVHomeBindStyle(second,b);title.opacity=0;
+    RVHomeRestoreStyle(a);
+    assert(title.opacity==0 && RVHomeLayerStyle(title)==b);
+    // Cell destruction without prepareForReuse must leave enough information
+    // on the native layer for the next cell to recover its text.
+    second=nil;
+    assert(RVHomeReclaim(title,first) && title.opacity==1 && !RVHomeLayerStyle(node));
+    RVHomeBindStyle(first,a);title.opacity=.7f;
+    RVHomeUnstyle(first);assert(title.opacity==.7f);
+}
+
 enum { UICollectionElementCategoryCell=0, UIUserInterfaceLayoutDirectionRightToLeft=1 };
 @interface UICollectionView : NSObject
 @property(nonatomic) NSInteger effectiveUserInterfaceLayoutDirection;
@@ -81,6 +122,7 @@ static UICollectionViewLayoutAttributes *cell(NSUInteger section,CGFloat y,CGFlo
 }
 int main(void) {
     @autoreleasepool {
+        checkReuse();
         assert(RVHomeInstallLayout());
         YTTopAlignGridCollectionViewLayout *layout=[YTTopAlignGridCollectionViewLayout new];
         state=[RVHomeState new];state.owner=[NSObject new];state.list=[UICollectionView new];state.layout=layout;

@@ -1,30 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Style only mounted, validated Home tiles. Keep the original image node,
 // its gesture handlers, the metadata and the overflow control in the cell.
-static char RVHomeCardKey;
+#include "RVHomeCardOwner.inc"
 static void RVHomeReleaseCaption(UICollectionViewCell *cell);
-@interface RVHomeCardStyle : NSObject
-@property(nonatomic,weak) id root,titleNode,channelNode;
-@property(nonatomic,weak) CALayer *avatar,*title,*channel,*menu;
-@property(nonatomic,strong) UILabel *label,*byline;
-@property(nonatomic,copy) NSString *channelSource;
-@property(nonatomic) CGSize size;
-@property(nonatomic) float opacity,channelOpacity;
-@property(nonatomic) CGAffineTransform moved,menuTransform;
-@end
-@implementation RVHomeCardStyle @end
-
-static void RVHomeUnstyle(UICollectionViewCell *cell) {
-    RVHomeCardStyle *card=objc_getAssociatedObject(cell,&RVHomeCardKey);
-    if (!card) return;
-    if (card.title.opacity==0) card.title.opacity=card.opacity;
-    if (card.channel.opacity==0) card.channel.opacity=card.channelOpacity;
-    if (card.avatar && CGAffineTransformEqualToTransform(card.avatar.affineTransform,card.moved))
-        card.avatar.affineTransform=CGAffineTransformIdentity;
-    if (card.menu && CGAffineTransformEqualToTransform(card.menu.affineTransform,card.menuTransform))
-        card.menu.affineTransform=CGAffineTransformIdentity;
-    [card.label removeFromSuperview];[card.byline removeFromSuperview];
-    objc_setAssociatedObject(cell,&RVHomeCardKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static BOOL RVHomeAttachText(UICollectionViewCell *cell,RVHomeCardStyle *card) {
+    if (!card.title || !card.channel || !card.label.text.length || !card.byline.text.length ||
+        CGRectIsEmpty(card.label.frame) || CGRectIsEmpty(card.byline.frame) ||
+        !CGRectIntersectsRect(cell.bounds,card.label.frame) || !CGRectIntersectsRect(cell.bounds,card.byline.frame)) return NO;
+    for (UILabel *text in @[card.label,card.byline]) {
+        if (text.superview!=cell) [cell addSubview:text];
+        text.hidden=NO;text.alpha=1;
+        text.layer.zPosition=1;
+    }
+    if (card.label.superview!=cell || card.byline.superview!=cell) return NO;
+    card.title.opacity=0;card.channel.opacity=0;
+    return YES;
 }
 static void RVHomeClearCards(RVHomeState *state) {
     [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -67,17 +57,20 @@ static void RVHomeChannelText(RVHomeCardStyle *card,NSString *source) {
 static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     CGSize size=cell.bounds.size;
     CGFloat w=size.width;
+    if (RVHomeReclaim(root,cell)) s.reclaimedText++;
     RVHomeCardStyle *old=objc_getAssociatedObject(cell,&RVHomeCardKey);
-    if (old && old.root==root && CGSizeEqualToSize(old.size,size) &&
+    if (old && root && old.root==root && CGSizeEqualToSize(old.size,size) &&
+        RVHomeLayerStyle(old.title)==old && RVHomeLayerStyle(old.channel)==old &&
         RVHomeDescends(old.title,cell.layer) && RVHomeDescends(old.avatar,cell.layer) && RVHomeDescends(old.channel,cell.layer) &&
         (!old.menu || (RVHomeDescends(old.menu,cell.layer) && CGAffineTransformEqualToTransform(old.menu.affineTransform,old.menuTransform))) &&
         CGAffineTransformEqualToTransform(old.avatar.affineTransform,old.moved)) {
         NSAttributedString *live=RVObject(old.titleNode,"attributedText");
         NSAttributedString *byline=RVObject(old.channelNode,"attributedText");
         if ([live isKindOfClass:NSAttributedString.class] && live.length && [byline isKindOfClass:NSAttributedString.class] && byline.length) {
-            if (![old.label.text isEqual:live.string]) old.label.text=live.string;
-            RVHomeChannelText(old,byline.string);
-            old.title.opacity=0;old.channel.opacity=0;return YES;
+            if ([old.label.text isEqual:live.string] && [old.channelSource isEqual:byline.string]) {
+                if (old.label.superview!=cell || old.byline.superview!=cell) s.reattachedText++;
+                if (RVHomeAttachText(cell,old)) return YES;
+            }
         }
     }
     if (old) RVHomeUnstyle(cell);
@@ -89,6 +82,7 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
     for (id node in RVCommentTextNodes(root)) {
         if (!RVBool(node,"isNodeLoaded")) continue;
         CALayer *layer=RVObject(node,"layer");
+        if (RVHomeReclaim(layer,cell)) s.reclaimedText++;
         if (![layer isKindOfClass:CALayer.class] || layer.hidden || layer.opacity<.05 ||
             !RVHomeDescends(layer,cell.layer)) continue;
         CGRect f=[cell.layer convertRect:layer.bounds fromLayer:layer];
@@ -147,10 +141,10 @@ static BOOL RVHomeStyleOne(RVHomeState *s,UICollectionViewCell *cell,id root) {
                                              fromLayer:menu];
         card.menuTransform=CGAffineTransformMakeTranslation(center.x-original.x,center.y-original.y);
     }
-    objc_setAssociatedObject(cell,&RVHomeCardKey,card,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    RVHomeBindStyle(cell,card);
     [s.styled addObject:cell];
-    [cell addSubview:label];[cell addSubview:byline];
-    card.title.opacity=0;card.channel.opacity=0;avatar.affineTransform=card.moved;
+    if (!RVHomeAttachText(cell,card)) { RVHomeUnstyle(cell);return NO; }
+    avatar.affineTransform=card.moved;
     if (menu) menu.affineTransform=card.menuTransform;
     s.cardStage=menu ? @"channel_row_menu" : @"leading_avatar";return YES;
 }
@@ -165,8 +159,13 @@ static void RVHomeStyleCards(RVHomeState *s) {
         if (!RVCan(map,"elementForItemAtIndexPath:",@"@@:@")) return;
         if (!s.styled) s.styled=[NSHashTable weakObjectsHashTable];
         NSHashTable *keep=[NSHashTable weakObjectsHashTable];
-        s.inspectedCards=0;s.compactCards=0;s.movedMenus=0;
-        for (UICollectionViewCell *cell in list.visibleCells) {
+        s.inspectedCards=0;s.compactCards=0;s.movedMenus=0;s.visibleTitles=0;
+        NSArray *visible=list.visibleCells;
+        // Undo detached bindings before looking for text in newly mounted cells.
+        for (UICollectionViewCell *cell in s.styled.allObjects)
+            if (![visible containsObject:cell]) { RVHomeUnstyle(cell);[s.styled removeObject:cell]; }
+        NSMutableArray *missing=[NSMutableArray array];
+        for (UICollectionViewCell *cell in visible) {
             NSIndexPath *path=[list indexPathForCell:cell];
             if (!path || [s.measure.roles[path] integerValue]!=HCVideo) continue;
             s.inspectedCards++;
@@ -174,15 +173,38 @@ static void RVHomeStyleCards(RVHomeState *s) {
             if (RVHomeStyleOne(s,cell,root)) {
                 [keep addObject:cell];s.compactCards++;
                 RVHomeCardStyle *style=objc_getAssociatedObject(cell,&RVHomeCardKey);
+                if (style.label.superview==cell && !style.label.hidden && style.label.text.length) s.visibleTitles++;
                 if (style.menu) s.movedMenus++;
-            }
+            } else [missing addObject:path];
         }
         for (UICollectionViewCell *cell in s.styled.allObjects)
             if (![keep containsObject:cell]) { RVHomeUnstyle(cell);[s.styled removeObject:cell]; }
+        NSArray *paths=[missing sortedArrayUsingSelector:@selector(compare:)];
+        if (![paths isEqual:s.retryPaths]) { s.retryPaths=paths;s.retryCount=0; }
+        // A newly visible Texture node can publish its label layers after
+        // the last scroll callback. Bound retries to the same missing paths.
+        if (paths.count && !s.retryPending && s.retryCount<3) {
+            s.retryPending=YES;
+            int ms=(int[]){32,100,260}[s.retryCount++];
+            __weak RVHomeState *weak=s;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,ms*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                RVHomeState *state=weak;state.retryPending=NO;
+                if (state && state==RVHomeGet(state.list) && state.retryPaths.count) RVHomeStyleCards(state);
+            });
+        }
     } @catch (NSException *exception) { s.cardStage=@"card_layout_changed";RVHomeClearCards(s); }
     @finally { [CATransaction commit];s.styling=NO; }
 }
 static void RVHomeInstallCardLayout(void) {
+    RVHook(@"_ASCollectionViewCell",@"didMoveToWindow",@"v@:",NO,^id(IMP original,SEL sel) {
+        return ^(UICollectionViewCell *cell) {
+            ((void(*)(id,SEL))original)(cell,sel);
+            if (!cell.window && objc_getAssociatedObject(cell,&RVHomeCardKey)) {
+                [CATransaction begin];[CATransaction setDisableActions:YES];
+                RVHomeUnstyle(cell);[CATransaction commit];
+            }
+        };
+    });
     // Texture can recycle a cell into a different surface before Home
     // receives the next layout callback. Release overrides on the old node.
     RVHook(@"_ASCollectionViewCell",@"prepareForReuse",@"v@:",NO,^id(IMP original,SEL sel) {

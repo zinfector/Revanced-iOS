@@ -34,6 +34,10 @@
 @property(nonatomic) CGFloat seenWidth,endpointError;
 @property(nonatomic) NSUInteger endpointChecks,missingVideos;
 @property(nonatomic) NSUInteger measuredHeights;
+@property(nonatomic) NSUInteger reclaimedText,reattachedText,visibleTitles;
+@property(nonatomic,copy) NSArray *retryPaths;
+@property(nonatomic) NSUInteger retryCount;
+@property(nonatomic) BOOL retryPending;
 @property(nonatomic,strong) NSMapTable *known;
 @property(nonatomic) BOOL busy,queued,dirty,changing,checking;
 @property(nonatomic) NSUInteger serial,revision,generation,requests;
