@@ -31,7 +31,10 @@ static inline double hcProjectedHeight(double w,double h,double target,int colum
     if (fabs(w-target)<.5) return h;
     double rail=h-w*.5625;
     double base=columns==1 ? 96 : 112;
-    if (w>target && rail<111) rail=base;
+    // A one-line native title can carry a 44pt action below its 76pt
+    // metadata. The action remains present below the taller compact rail.
+    if (columns>1 && w>target && w>=368 && (fabs(rail-120)<.6 || fabs(rail-140)<.6)) rail=base+44;
+    else if (w>target && rail<111) rail=base;
     else if (columns==1) rail=fmax(base,rail-16);
     else rail=fmax(base,rail);
     return round(rail)+(columns==1 ? ceil(target*.5625*3) : floor(target*.5625*3))/3;

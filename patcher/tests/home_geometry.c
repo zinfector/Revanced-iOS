@@ -83,6 +83,8 @@ int main(void) {
     CHECK(hcWidth(440,1)==440 && hcWidth(440,2)==208 && hcWidth(572,3)==180);
     CHECK(hcProjectedHeight(440,343.6666667,208,2)==229);
     CHECK(hcProjectedHeight(440,323.6666667,208,2)==229);
+    CHECK(hcProjectedHeight(440,367.6666667,208,2)==273);
+    CHECK(hcProjectedHeight(440,387.6666667,208,2)==273);
     CHECK(fabs(hcProjectedHeight(208,229,136,3)-188.3333333)<.001);
     CHECK(fabs(hcProjectedHeight(208,273,136,3)-232.3333333)<.001);
     CHECK(fabs(hcProjectedHeight(136,188.3333333,208,2)-229)<.001);

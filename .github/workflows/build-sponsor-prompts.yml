@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   native:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -31,7 +31,7 @@ jobs:
         run: |
           xcrun clang -Wall -Wextra -Werror -O2 tests/home_geometry.c -o build/home_geometry
           build/home_geometry
-      - name: Check Home two and three column transitions and rollback on macOS
+      - name: Compare projected and settled Home rows and check incoming native cells on macOS
         run: |
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter tests/home_layout.m -framework Foundation -framework CoreGraphics -o build/home_layout
           build/home_layout
