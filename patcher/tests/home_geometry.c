@@ -84,6 +84,18 @@ int main(void) {
     HCInlineFit fit;
     HCFrame src={0,0,440,247.333333333333};
     HCFrame small={0,0,136,76.6666667},medium={0,0,208,117};
+    CHECK(hcInlineControlScale(1,208,117)==1);
+    CHECK(hcInlineControlScale(3,src.w,src.h)==1);
+    CHECK(hcInlineControlScale(2,NAN,117)==1 && hcInlineControlScale(3,136,0)==1);
+    HCFrame players[]={medium,small,medium,src,small,{0,0,112,63}};
+    for (size_t i=0;i<COUNT(players);i++) {
+        HCFrame p=players[i];
+        double s=hcInlineControlScale(p.w==208 ? 2 : 3,p.w,p.h);
+        CHECK(s>0 && s<=1 && 112*s<=p.h*.75 && 100*s<=p.w*.35);
+        double logicalWidth=p.w/s,logicalHeight=p.h/s;
+        CHECK(fabs(logicalWidth*s-p.w)<1e-6 && fabs(logicalHeight*s-p.h)<1e-6);
+        CHECK(logicalWidth>=287.99 && logicalHeight>=161.99);
+    }
     CHECK(hcBoxNeedsFit(src,medium) && hcBoxNeedsFit(small,medium));
     CHECK(hcBoxNeedsFit(medium,small) && hcBoxNeedsFit(src,small));
     CHECK(hcBoxNeedsFit(medium,src) && hcBoxNeedsFit(small,src));

@@ -36,6 +36,7 @@ static void RVHomeResetTransform(CALayer *layer) {
 }
 static NSArray *RVHomeFindOverlays(UICollectionViewCell *cell) {
     CALayer *root=cell.layer;
+    Class inlineControls=NSClassFromString(@"YTInlineMutedPlaybackPlayerOverlayView");
     NSMutableArray *hits=[NSMutableArray array];
     NSMutableArray<CALayer *> *queue=[NSMutableArray arrayWithObject:root];
     CGFloat w=cell.bounds.size.width;
@@ -43,6 +44,8 @@ static NSArray *RVHomeFindOverlays(UICollectionViewCell *cell) {
         CALayer *p=queue[i];
         if (p!=root) {
             if (p.hidden || p.opacity<.05 || !CATransform3DIsIdentity(p.transform)) continue;
+            // Inline controls and captions move with the video during a pinch.
+            if ([p.delegate isKindOfClass:inlineControls]) continue;
             HCFrame r=RVHomeRect([root convertRect:p.bounds fromLayer:p]);
             if (r.y>=w*.5625) continue;
             HCOverlay kind=hcOverlayKind(w,r);

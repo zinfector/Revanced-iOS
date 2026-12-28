@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Only the Home Elements container owns this correction. Never change
-// UIView frames, bounds, transforms or layout invalidation from playback.
+// Only the Home Elements container owns these corrections. Never resize
+// the watch, player or rendering surface from a playback layout callback.
 static char RVHomeCanvasKey,RVHomeCanvasPending;
 @interface RVHomeCanvas : NSObject
 @property(nonatomic,weak) UICollectionViewCell *cell;
 @property(nonatomic) CATransform3D applied;
+@property(nonatomic,weak) UIView *controls;
+@property(nonatomic) CGFloat controlScale;
+@property(nonatomic) CGSize controlSize;
+@property(nonatomic) NSUInteger controlSerial;
 @end
 @implementation RVHomeCanvas @end
 static BOOL RVHomeWatchHost(UIView *view) {
@@ -14,10 +18,54 @@ static UIView *RVHomeInlinePlayer(UIView *watch) {
     UIView *player=RVObject(watch,"playerView");
     return [player isKindOfClass:UIView.class] && player.superview==watch ? player : nil;
 }
+static UIView *RVHomeInlineControls(UIView *player) {
+    Class cls=NSClassFromString(@"YTInlineMutedPlaybackPlayerOverlayView");
+    for (UIView *v in player.subviews) if ([v isKindOfClass:cls]) return v;
+    return nil;
+}
+static void RVHomeRestoreControls(RVHomeCanvas *record) {
+    UIView *v=record.controls;
+    if (!v) return;
+    record.controls=nil;
+    CGFloat scale=record.controlScale;
+    if (!CGAffineTransformEqualToTransform(v.transform,CGAffineTransformMakeScale(scale,scale))) return;
+    CGRect b=v.bounds;
+    b.size=v.superview ? v.superview.bounds.size : record.controlSize;
+    [UIView performWithoutAnimation:^{
+        v.transform=CGAffineTransformIdentity;
+        v.bounds=b;
+    }];
+}
+static void RVHomeFitControls(RVHomeCanvas *record,UIView *player,RVHomeState *s) {
+    if (s.changing) return;
+    UIView *v=RVHomeInlineControls(player);
+    if (record.controls!=v) RVHomeRestoreControls(record);
+    if (!v || !v.window) return;
+    CGSize size=player.bounds.size;
+    CGFloat scale=hcInlineControlScale(RVHomeColumns(s.list),size.width,size.height);
+    if (scale>=1) { RVHomeRestoreControls(record);return; }
+    // One write per overlay and committed player size. Never chase
+    // mutations made by the player in response to a bounds change.
+    if (record.controls==v && record.controlSerial==s.serial &&
+        CGSizeEqualToSize(size,record.controlSize)) return;
+    if (!CGAffineTransformIsIdentity(v.transform) &&
+        (record.controls!=v || !CGAffineTransformEqualToTransform(v.transform,
+            CGAffineTransformMakeScale(record.controlScale,record.controlScale)))) return;
+    CGRect b=v.bounds;
+    b.size=CGSizeMake(size.width/scale,size.height/scale);
+    record.controls=v;record.controlScale=scale;record.controlSize=size;record.controlSerial=s.serial;
+    // The native overlay lays out its own labels, tap targets and slider
+    // in the larger bounds. UIKit maps their touches through the same scale.
+    [UIView performWithoutAnimation:^{
+        v.transform=CGAffineTransformMakeScale(scale,scale);
+        v.bounds=b;
+    }];
+}
 static void RVHomeResetInline(UIView *host) {
     RVHomeCanvas *record=objc_getAssociatedObject(host,&RVHomeCanvasKey);
     if (!record) return;
     objc_setAssociatedObject(host,&RVHomeCanvasKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    RVHomeRestoreControls(record);
     if (!CATransform3DIsIdentity(record.applied) &&
         CATransform3DEqualToTransform(host.layer.sublayerTransform,record.applied)) {
         [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -86,6 +134,7 @@ static void RVHomeFitInline(UIView *host) {
     CATransform3D t=CATransform3DMakeScale(fit.scale,fit.scale,1);
     t.m41=fit.dx;t.m42=fit.dy;
     record.cell=cell;record.applied=t;
+    RVHomeFitControls(record,player,s);
     if (CATransform3DEqualToTransform(now,t)) return;
     [CATransaction begin];[CATransaction setDisableActions:YES];
     host.layer.sublayerTransform=t;
@@ -173,9 +222,14 @@ static NSArray *RVHomeInlineReport(RVHomeState *s) {
         row[@"card_width"]=@(cell.bounds.size.width);
         row[@"scale"]=@(host.layer.sublayerTransform.m11);
         row[@"class"]=NSStringFromClass(host.class);
-        UIView *views[]={host.superview,host,player,render};
-        NSArray *keys=@[@"node",@"host",@"player",@"render"];
-        for (int i=0;i<4;i++) if (views[i]) {
+        UIView *overlay=RVHomeInlineControls(player),*audio=nil;
+        for (UIView *v in overlay.subviews)
+            if ([v isKindOfClass:NSClassFromString(@"YTInlineMutedPlaybackAudioIconView")]) audio=v;
+        if (overlay) row[@"overlay_logical_width"]=@(overlay.bounds.size.width);
+        UIView *views[]={host.superview,host,player,render,overlay,audio,
+                         RVObject(overlay,"captionOverlayView"),RVObject(overlay,"scrubberView")};
+        NSArray *keys=@[@"node",@"host",@"player",@"render",@"overlay",@"audio",@"caption",@"scrubber"];
+        for (NSUInteger i=0;i<keys.count;i++) if ([views[i] isKindOfClass:UIView.class] && [views[i] isDescendantOfView:cell]) {
             CGRect f=[cell convertRect:views[i].bounds fromView:views[i]];
             if (!isfinite(f.origin.x+f.origin.y+f.size.width+f.size.height)) continue;
             row[keys[i]]=@[@(f.origin.x),@(f.origin.y),@(f.size.width),@(f.size.height)];
@@ -206,6 +260,24 @@ static NSArray *RVHomeInlineTree(RVHomeState *s) {
     return rows;
 }
 static void RVHomeInstallInline(void) {
+    NSString *overlay=@"YTInlineMutedPlaybackPlayerOverlayView";
+    RVHook(overlay,@"didMoveToWindow",@"v@:",NO,^id(IMP original,SEL sel) {
+        return ^(UIView *v) {
+            ((void(*)(id,SEL))original)(v,sel);
+            UIView *watch=v.superview.superview;
+            if (RVHomeWatchHost(watch)) RVHomeQueueInline(watch);
+        };
+    });
+    RVHook(overlay,@"willMoveToSuperview:",@"v@:@",NO,^id(IMP original,SEL sel) {
+        return ^(UIView *v,UIView *next) {
+            UIView *watch=v.superview.superview;
+            if (watch && v.superview!=next) {
+                RVHomeCanvas *record=objc_getAssociatedObject(watch,&RVHomeCanvasKey);
+                if (record.controls==v) RVHomeRestoreControls(record);
+            }
+            ((void(*)(id,SEL,id))original)(v,sel,next);
+        };
+    });
     NSString *cls=@"YTElementsInlineMutedPlaybackView";
     for (NSString *method in @[@"layoutSubviews",@"didMoveToWindow"]) {
         RVHook(cls,method,@"v@:",NO,^id(IMP original,SEL sel) {

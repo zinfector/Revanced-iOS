@@ -28,6 +28,13 @@ static inline int hcPhoneColumns(double width) { return hcMaxColumns(width,112);
 // Project the player's native (untransformed) frame around its parent's
 // layer anchor. The same input always yields the same matrix.
 typedef struct { double scale,dx,dy; } HCInlineFit;
+// Inline mute and CC occupy a fixed 100 x 112 points. Leave room for
+// those controls plus the bottom quarter reserved for scrubbing. Use
+// player bounds before the watch's scale, never a transformed overlay.
+static inline double hcInlineControlScale(int columns,double w,double h) {
+    if (columns<2 || columns>3 || !isfinite(w+h) || w<1 || h<1) return 1;
+    return fmin(1,fmin(w/288.,h/162.));
+}
 static inline int hcBoxNeedsFit(HCFrame a,HCFrame b) {
     if (!isfinite(a.x+a.y+a.w+a.h+b.x+b.y+b.w+b.h) || a.w<1 || a.h<1 || b.w<1 || b.h<1) return 0;
     return fabs(a.w-b.w)>.5 || fabs(a.h-b.h)>.5 || fabs(a.x-b.x)>.5 || fabs(a.y-b.y)>.5;
