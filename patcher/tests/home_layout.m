@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// Drive the real layout overrides through Objective-C dispatch on macOS.
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <assert.h>
+#include <stdio.h>
+#include "../native/RVHomeGeometry.h"
+static void RVLog(NSString *s) {}
+#include "../native/RVRuntime.inc"
+
+enum { UICollectionElementCategoryCell=0, UIUserInterfaceLayoutDirectionRightToLeft=1 };
+@interface UICollectionView : NSObject
+@property(nonatomic) NSInteger effectiveUserInterfaceLayoutDirection;
+@end
+@implementation UICollectionView @end
+@interface UICollectionViewLayoutAttributes : NSObject <NSCopying>
+@property(nonatomic) CGRect frame;
+@property(nonatomic,copy) NSIndexPath *indexPath;
+@property(nonatomic,copy) NSString *representedElementKind;
+@property(nonatomic) NSInteger representedElementCategory;
+@end
+@implementation UICollectionViewLayoutAttributes
+- (id)copyWithZone:(NSZone *)zone {
+    UICollectionViewLayoutAttributes *a=[UICollectionViewLayoutAttributes new];
+    a.frame=self.frame;a.indexPath=self.indexPath;a.representedElementKind=self.representedElementKind;
+    a.representedElementCategory=self.representedElementCategory;return a;
+}
+@end
+@interface UICollectionViewLayout : NSObject
+@property(nonatomic,strong) NSArray *source;
+@end
+@implementation UICollectionViewLayout
+- (CGSize)collectionViewContentSize { return CGSizeMake(440,600); }
+- (void)prepareLayout {}
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect { return self.source; }
+- (id)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path { return nil; }
+- (id)layoutAttributesForSupplementaryViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path { return nil; }
+- (id)layoutAttributesForDecorationViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path { return nil; }
+- (double)bottomYForIndexPath:(NSIndexPath *)path { return -1; }
+@end
+@interface YTTopAlignGridCollectionViewLayout : UICollectionViewLayout @end
+@implementation YTTopAlignGridCollectionViewLayout @end
+@interface RVHomeMeasure : NSObject
+@property(nonatomic,copy) NSDictionary *roles;
+@property(nonatomic) CGFloat width;
+@property(nonatomic) int columns;
+@property(nonatomic) NSUInteger videos;
+@end
+@implementation RVHomeMeasure @end
+@interface RVHomePlan : NSObject
+@property(nonatomic,copy) NSArray<UICollectionViewLayoutAttributes *> *all;
+@property(nonatomic,copy) NSDictionary *cells;
+@property(nonatomic) CGSize size;
+@property(nonatomic) NSUInteger pairs;
+@end
+@implementation RVHomePlan @end
+@interface RVHomeState : NSObject
+@property(nonatomic,strong) id owner;
+@property(nonatomic,strong) UICollectionView *list;
+@property(nonatomic,strong) UICollectionViewLayout *layout;
+@property(nonatomic,strong) RVHomeMeasure *measure;
+@property(nonatomic,strong) RVHomePlan *plan;
+@property(nonatomic,copy) NSString *stage,*projection;
+@property(nonatomic) BOOL busy,checking,dirty;
+@end
+@implementation RVHomeState @end
+static RVHomeState *state;
+static RVHomeState *RVHomeGet(id layout) { return state.layout==layout ? state : nil; }
+static CGFloat RVHomeWidth(UICollectionView *list) { return 440; }
+static void RVHomeVerify(RVHomeState *s) { s.checking=YES; }
+#include "../native/RVHomeLayout.inc"
+
+static UICollectionViewLayoutAttributes *cell(NSUInteger section,CGFloat y,CGFloat w,CGFloat h) {
+    UICollectionViewLayoutAttributes *a=[UICollectionViewLayoutAttributes new];
+    NSUInteger path[]={section,0};a.indexPath=[NSIndexPath indexPathWithIndexes:path length:2];
+    a.frame=CGRectMake(0,y,w,h);return a;
+}
+int main(void) {
+    @autoreleasepool {
+        assert(RVHomeInstallLayout());
+        YTTopAlignGridCollectionViewLayout *layout=[YTTopAlignGridCollectionViewLayout new];
+        state=[RVHomeState new];state.owner=[NSObject new];state.list=[UICollectionView new];state.layout=layout;
+        UICollectionViewLayoutAttributes *a=cell(10,0,208,160),*b=cell(13,169,208,200);
+        UICollectionViewLayoutAttributes *ad=cell(11,160,440,1),*space=cell(12,161,440,8);
+        UICollectionViewLayoutAttributes *shelf=cell(14,369,440,150),*footer=cell(15,519,440,81);
+        footer.representedElementCategory=1;footer.representedElementKind=@"footer";
+        layout.source=@[b,space,ad,a,shelf,footer];
+        [layout prepareLayout];assert(layout.collectionViewContentSize.height==600);
+        RVHomeMeasure *m=[RVHomeMeasure new];m.width=440;m.columns=2;m.videos=2;
+        m.roles=@{a.indexPath:@(HCVideo),b.indexPath:@(HCVideo),ad.indexPath:@(HCPlaceholder)};
+        state.measure=m;[layout prepareLayout];
+        assert(state.plan.pairs==1 && state.plan.cells.count==5 && !state.busy);
+        assert(layout.collectionViewContentSize.height==439);
+        assert([layout bottomYForIndexPath:b.indexPath]==200);
+        NSArray *visible=[layout layoutAttributesForElementsInRect:CGRectMake(0,0,440,120)];
+        assert(visible.count==2);
+        UICollectionViewLayoutAttributes *tile=[layout layoutAttributesForItemAtIndexPath:b.indexPath];
+        assert(CGRectEqualToRect(tile.frame,CGRectMake(224,0,208,200)));
+        tile.frame=CGRectZero;
+        assert([layout bottomYForIndexPath:b.indexPath]==200 && b.frame.origin.y==169);
+        UICollectionViewLayoutAttributes *tail=[layout layoutAttributesForSupplementaryViewOfKind:@"footer" atIndexPath:footer.indexPath];
+        assert(tail.frame.origin.y==358 && tail.frame.size.height==81);
+        state.list.effectiveUserInterfaceLayoutDirection=1;[layout prepareLayout];
+        tile=[layout layoutAttributesForItemAtIndexPath:b.indexPath];
+        assert(tile.frame.origin.x==8);
+        a.frame=CGRectMake(0,0,440,160);[layout prepareLayout];
+        assert(!state.plan && state.checking && layout.collectionViewContentSize.height==600);
+        state.measure=nil;[layout prepareLayout];
+        assert([layout bottomYForIndexPath:b.indexPath]==-1);
+        puts("Home layout dispatch, frame consistency, RTL and rollback checks passed");
+    }
+    return 0;
+}
